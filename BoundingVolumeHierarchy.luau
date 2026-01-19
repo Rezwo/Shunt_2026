@@ -89,11 +89,11 @@ type BuildStackEntry = {
 	EndIndex : number,
 }
 
-local BuildStack : { BuildStackEntry } = table.create(128)
-local BinCounts : { number } = table.create(BIN_COUNT)
-local BinBoundingBoxMinimum : { vector } = table.create(BIN_COUNT)
-local BinBoundingBoxMaximum : { vector } = table.create(BIN_COUNT)
-local TraversalStack : { number } = table.create(64)
+local BuildStack = table.create(128) :: { BuildStackEntry }
+local BinCounts = table.create(BIN_COUNT) :: { number }
+local BinBoundingBoxMinimum = table.create(BIN_COUNT) :: { vector }
+local BinBoundingBoxMaximum = table.create(BIN_COUNT) :: { vector }
+local TraversalStack = table.create(64) :: { number }
 
 --============================================================================
 -- Helper Functions
@@ -175,7 +175,7 @@ function BoundingVolumeHierarchy.Build<DataType>(
 	end
 	
 	-- Pre-allocate nodes (worst case: 2n-1 nodes for n primitives)
-	local Nodes : { Node } = table.create(PrimitiveCount * 2)
+	local Nodes = table.create(PrimitiveCount * 2) :: { Node }
 	local NodeCount : number = 0
 	local LeafCount : number = 0
 	
@@ -283,8 +283,8 @@ function BoundingVolumeHierarchy.Build<DataType>(
 			end
 			
 			-- Pre-compute right side costs
-			local RightCounts : { number } = table.create(BIN_COUNT)
-			local RightAreas : { number } = table.create(BIN_COUNT)
+			local RightCounts = table.create(BIN_COUNT) :: { number }
+			local RightAreas = table.create(BIN_COUNT) :: { number }
 			
 			local RightCount : number = 0
 			local RightMinimum : vector = vector.create(math.huge, math.huge, math.huge)
