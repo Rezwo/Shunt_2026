@@ -1,13 +1,16 @@
 --!strict
 --[[
 	Collision Library Examples
-	
+
 	Demonstrates usage of the collision library including:
 	- Basic box collision
+	- Capsule (pill) collision
+	- Cylinder collision
+	- Mixed shape collisions
 	- Separating Axis Theorem direct usage
 	- Spatial Hash Grid broad-phase
 	- Bounding Volume Hierarchy queries
-	- Raycasting
+	- Raycasting (box, capsule, cylinder)
 	- Penetration depth calculation
 ]]
 
@@ -37,6 +40,271 @@ local function BasicCollisionExample() : ()
 	BoxB:UpdateCoordinateFrame(CFrame.new(10, 0, 0))
 	IsColliding = Collision.TestBoxAgainstBox(BoxA, BoxB)
 	print(`After moving apart: {IsColliding}`)
+end
+
+--============================================================================
+-- Capsule Collision Example
+--============================================================================
+
+local function CapsuleCollisionExample() : ()
+	print("\n=== Capsule Collision Example ===\n")
+
+	-- Create two capsules (pills)
+	-- Capsule.New(CoordinateFrame, Height, Radius)
+	local CapsuleA : Collision.Capsule = Collision.Capsule.New(
+		CFrame.new(0, 0, 0),
+		4,  -- Height of the cylindrical part
+		1   -- Radius
+	)
+
+	local CapsuleB : Collision.Capsule = Collision.Capsule.New(
+		CFrame.new(2.5, 0, 0),
+		4,
+		1
+	)
+
+	-- Test collision
+	local IsColliding : boolean = Collision.TestCapsuleAgainstCapsule(CapsuleA, CapsuleB)
+	print(`Capsule collision test: {IsColliding}`)
+
+	-- Move CapsuleB away
+	CapsuleB:UpdateCoordinateFrame(CFrame.new(10, 0, 0))
+	IsColliding = Collision.TestCapsuleAgainstCapsule(CapsuleA, CapsuleB)
+	print(`After moving apart: {IsColliding}`)
+
+	-- Create capsule from two points
+	local CapsuleC : Collision.Capsule = Collision.Capsule.FromPoints(
+		Vector3.new(0, -2, 0),
+		Vector3.new(0, 2, 0),
+		0.5
+	)
+	print(`CapsuleC position: {CapsuleC.Position}, height: {CapsuleC.Height}, radius: {CapsuleC.Radius}`)
+
+	-- Test capsule against sphere
+	local SphereHit : boolean = Collision.TestCapsuleAgainstSphere(CapsuleA, Vector3.new(2, 0, 0), 1)
+	print(`Capsule vs sphere (touching): {SphereHit}`)
+
+	SphereHit = Collision.TestCapsuleAgainstSphere(CapsuleA, Vector3.new(10, 0, 0), 1)
+	print(`Capsule vs sphere (apart): {SphereHit}`)
+end
+
+--============================================================================
+-- Cylinder Collision Example
+--============================================================================
+
+local function CylinderCollisionExample() : ()
+	print("\n=== Cylinder Collision Example ===\n")
+
+	-- Create two cylinders
+	-- Cylinder.New(CoordinateFrame, Height, Radius)
+	local CylinderA : Collision.Cylinder = Collision.Cylinder.New(
+		CFrame.new(0, 0, 0),
+		4,  -- Height
+		1   -- Radius
+	)
+
+	local CylinderB : Collision.Cylinder = Collision.Cylinder.New(
+		CFrame.new(2.5, 0, 0),
+		4,
+		1
+	)
+
+	-- Test collision
+	local IsColliding : boolean = Collision.TestCylinderAgainstCylinder(CylinderA, CylinderB)
+	print(`Cylinder collision test: {IsColliding}`)
+
+	-- Move CylinderB away
+	CylinderB:UpdateCoordinateFrame(CFrame.new(10, 0, 0))
+	IsColliding = Collision.TestCylinderAgainstCylinder(CylinderA, CylinderB)
+	print(`After moving apart: {IsColliding}`)
+
+	-- Test cylinder against sphere
+	local SphereHit : boolean = Collision.TestCylinderAgainstSphere(CylinderA, Vector3.new(2, 0, 0), 1)
+	print(`Cylinder vs sphere (touching): {SphereHit}`)
+
+	SphereHit = Collision.TestCylinderAgainstSphere(CylinderA, Vector3.new(10, 0, 0), 1)
+	print(`Cylinder vs sphere (apart): {SphereHit}`)
+end
+
+--============================================================================
+-- Mixed Shape Collision Example
+--============================================================================
+
+local function MixedShapeCollisionExample() : ()
+	print("\n=== Mixed Shape Collision Example ===\n")
+
+	-- Create different shapes
+	local BoxA : Collision.Box = Collision.Box.New(
+		CFrame.new(0, 0, 0),
+		Vector3.new(4, 4, 4)
+	)
+
+	local CapsuleA : Collision.Capsule = Collision.Capsule.New(
+		CFrame.new(3, 0, 0),
+		4,
+		1
+	)
+
+	local CylinderA : Collision.Cylinder = Collision.Cylinder.New(
+		CFrame.new(6, 0, 0),
+		4,
+		1
+	)
+
+	-- Test capsule against box
+	local CapsuleBoxHit : boolean = Collision.TestCapsuleAgainstBox(CapsuleA, BoxA)
+	print(`Capsule vs Box: {CapsuleBoxHit}`)
+
+	-- Test cylinder against box
+	local CylinderBoxHit : boolean = Collision.TestCylinderAgainstBox(CylinderA, BoxA)
+	print(`Cylinder vs Box: {CylinderBoxHit}`)
+
+	-- Test cylinder against capsule
+	local CylinderCapsuleHit : boolean = Collision.TestCylinderAgainstCapsule(CylinderA, CapsuleA)
+	print(`Cylinder vs Capsule: {CylinderCapsuleHit}`)
+
+	-- Move capsule to overlap with cylinder
+	CapsuleA:UpdateCoordinateFrame(CFrame.new(5, 0, 0))
+	CylinderCapsuleHit = Collision.TestCylinderAgainstCapsule(CylinderA, CapsuleA)
+	print(`Cylinder vs Capsule (overlapping): {CylinderCapsuleHit}`)
+end
+
+--============================================================================
+-- Capsule/Cylinder Penetration Depth Example
+--============================================================================
+
+local function CapsuleCylinderPenetrationExample() : ()
+	print("\n=== Capsule/Cylinder Penetration Depth Example ===\n")
+
+	-- Capsule penetration test
+	local CapsuleA : Collision.Capsule = Collision.Capsule.New(
+		CFrame.new(0, 0, 0),
+		4,
+		1
+	)
+
+	local CapsuleB : Collision.Capsule = Collision.Capsule.New(
+		CFrame.new(1.5, 0, 0),  -- Overlapping
+		4,
+		1
+	)
+
+	local IsColliding : boolean, Depth : number, Axis : Vector3?, PointA : Vector3, PointB : Vector3 =
+		Collision.TestCapsuleAgainstCapsuleWithPenetration(CapsuleA, CapsuleB)
+
+	if IsColliding and Axis then
+		print("Capsule collision detected!")
+		print(`  Penetration depth: {Depth}`)
+		print(`  Separation axis: {Axis}`)
+		print(`  Closest point on A: {PointA}`)
+		print(`  Closest point on B: {PointB}`)
+		print(`  Move CapsuleB by: {Axis * Depth} to separate`)
+	end
+
+	-- Cylinder penetration test
+	local CylinderA : Collision.Cylinder = Collision.Cylinder.New(
+		CFrame.new(0, 0, 5),
+		4,
+		1
+	)
+
+	local CylinderB : Collision.Cylinder = Collision.Cylinder.New(
+		CFrame.new(1.5, 0, 5),  -- Overlapping
+		4,
+		1
+	)
+
+	local CylColliding : boolean, CylDepth : number, CylAxis : Vector3?, CylPointA : Vector3, CylPointB : Vector3 =
+		Collision.TestCylinderAgainstCylinderWithPenetration(CylinderA, CylinderB)
+
+	if CylColliding and CylAxis then
+		print("\nCylinder collision detected!")
+		print(`  Penetration depth: {CylDepth}`)
+		print(`  Separation axis: {CylAxis}`)
+		print(`  Move CylinderB by: {CylAxis * CylDepth} to separate`)
+	end
+end
+
+--============================================================================
+-- Capsule/Cylinder Raycast Example
+--============================================================================
+
+local function CapsuleCylinderRaycastExample() : ()
+	print("\n=== Capsule/Cylinder Raycast Example ===\n")
+
+	-- Create a capsule
+	local Capsule : Collision.Capsule = Collision.Capsule.New(
+		CFrame.new(5, 0, 0),
+		4,
+		1
+	)
+
+	-- Ray from origin pointing right
+	local CapsuleHit : number? = Collision.RaycastAgainstCapsule(
+		Vector3.new(0, 0, 0),
+		Vector3.new(1, 0, 0),
+		Capsule
+	)
+
+	if CapsuleHit then
+		print(`Capsule ray hit at distance: {CapsuleHit}`)
+	else
+		print("Capsule ray missed")
+	end
+
+	-- Ray pointing at capsule cap (sphere end)
+	local CapHit : number? = Collision.RaycastAgainstCapsule(
+		Vector3.new(5, 5, 0),
+		Vector3.new(0, -1, 0),
+		Capsule
+	)
+
+	if CapHit then
+		print(`Capsule cap ray hit at distance: {CapHit}`)
+	else
+		print("Capsule cap ray missed")
+	end
+
+	-- Create a cylinder
+	local Cylinder : Collision.Cylinder = Collision.Cylinder.New(
+		CFrame.new(5, 0, 5),
+		4,
+		1
+	)
+
+	-- Ray from origin pointing at cylinder
+	local CylinderHit : number? = Collision.RaycastAgainstCylinder(
+		Vector3.new(0, 0, 5),
+		Vector3.new(1, 0, 0),
+		Cylinder
+	)
+
+	if CylinderHit then
+		print(`Cylinder side ray hit at distance: {CylinderHit}`)
+	else
+		print("Cylinder side ray missed")
+	end
+
+	-- Ray pointing at cylinder cap (flat end)
+	local CylinderCapHit : number? = Collision.RaycastAgainstCylinder(
+		Vector3.new(5, 5, 5),
+		Vector3.new(0, -1, 0),
+		Cylinder
+	)
+
+	if CylinderCapHit then
+		print(`Cylinder cap ray hit at distance: {CylinderCapHit}`)
+	else
+		print("Cylinder cap ray missed")
+	end
+
+	-- Ray missing the cylinder
+	local CylinderMiss : number? = Collision.RaycastAgainstCylinder(
+		Vector3.new(0, 0, 5),
+		Vector3.new(-1, 0, 0),
+		Cylinder
+	)
+	print(`Cylinder ray pointing away: {if CylinderMiss then "hit" else "missed"}`)
 end
 
 --============================================================================
@@ -375,6 +643,11 @@ end
 
 return {
 	BasicCollision = BasicCollisionExample,
+	CapsuleCollision = CapsuleCollisionExample,
+	CylinderCollision = CylinderCollisionExample,
+	MixedShapeCollision = MixedShapeCollisionExample,
+	CapsuleCylinderPenetration = CapsuleCylinderPenetrationExample,
+	CapsuleCylinderRaycast = CapsuleCylinderRaycastExample,
 	PartCollision = PartCollisionExample,
 	RawSeparatingAxisTheorem = RawSeparatingAxisTheoremExample,
 	SpatialHashGrid = SpatialHashGridExample,

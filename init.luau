@@ -592,6 +592,260 @@ function Collision.TestCylinderAgainstBox(TargetCylinder : Cylinder, TargetBox :
 	return false
 end
 
+--[[
+	Test collision between two cylinders with penetration info.
+
+	Returns:
+	- IsColliding: Whether the cylinders are colliding
+	- PenetrationDepth: How deep the penetration is (0 if not colliding)
+	- SeparationAxis: Direction to move CylinderA to separate (unit vector, nil if not colliding)
+	- ClosestPointA: Closest point on CylinderA's axis
+	- ClosestPointB: Closest point on CylinderB's axis
+]]
+function Collision.TestCylinderAgainstCylinderWithPenetration(
+	CylinderA : Cylinder,
+	CylinderB : Cylinder
+) : (boolean, number, Vector3?, Vector3, Vector3)
+	local ClosestOnA : Vector3, ClosestOnB : Vector3, S : number, T : number =
+		GeometryUtilities.ClosestPointsOnTwoSegments(
+			CylinderA.PointA,
+			CylinderA.PointB,
+			CylinderB.PointA,
+			CylinderB.PointB
+		)
+
+	local Difference : Vector3 = ClosestOnA - ClosestOnB
+	local AxisDistanceSquared : number = Difference:Dot(Difference)
+	local CombinedRadius : number = CylinderA.Radius + CylinderB.Radius
+
+	-- For simplicity, use axis-based penetration (accurate for side-to-side collisions)
+	local AxisDistance : number = math.sqrt(AxisDistanceSquared)
+
+	if AxisDistance > CombinedRadius then
+		return false, 0, nil, ClosestOnA, ClosestOnB
+	end
+
+	local PenetrationDepth : number = CombinedRadius - AxisDistance
+
+	local SeparationAxis : Vector3
+	if AxisDistance > 1e-8 then
+		SeparationAxis = Difference / AxisDistance
+	else
+		-- Cylinders are coincident, pick arbitrary axis perpendicular to both
+		local AxisA : Vector3 = CylinderA.AxisDirection
+		SeparationAxis = AxisA:Cross(Vector3.xAxis)
+		if SeparationAxis.Magnitude < 0.1 then
+			SeparationAxis = AxisA:Cross(Vector3.zAxis)
+		end
+		SeparationAxis = SeparationAxis.Unit
+	end
+
+	return true, PenetrationDepth, SeparationAxis, ClosestOnA, ClosestOnB
+end
+
+--============================================================================
+-- Raycast Tests for Capsules and Cylinders
+--============================================================================
+
+--[[
+	Raycast against a capsule.
+
+	Returns hit distance or nil if no hit.
+	The ray hits if it comes within the capsule's radius of the capsule axis.
+]]
+function Collision.RaycastAgainstCapsule(
+	Origin : Vector3,
+	Direction : Vector3,
+	TargetCapsule : Capsule
+) : number?
+	-- Capsule raycast is equivalent to finding where a ray comes within
+	-- radius distance of a line segment. This is a quadratic equation.
+
+	local SegmentA : Vector3 = TargetCapsule.PointA
+	local SegmentB : Vector3 = TargetCapsule.PointB
+	local Radius : number = TargetCapsule.Radius
+
+	local SegmentDir : Vector3 = SegmentB - SegmentA
+	local SegmentLengthSq : number = SegmentDir:Dot(SegmentDir)
+
+	-- Handle degenerate capsule (sphere)
+	if SegmentLengthSq < 1e-8 then
+		-- Sphere raycast
+		local ToSphere : Vector3 = Origin - SegmentA
+		local A : number = Direction:Dot(Direction)
+		local B : number = 2 * ToSphere:Dot(Direction)
+		local C : number = ToSphere:Dot(ToSphere) - Radius * Radius
+
+		local Discriminant : number = B * B - 4 * A * C
+		if Discriminant < 0 then
+			return nil
+		end
+
+		local SqrtDisc : number = math.sqrt(Discriminant)
+		local T1 : number = (-B - SqrtDisc) / (2 * A)
+		local T2 : number = (-B + SqrtDisc) / (2 * A)
+
+		if T1 >= 0 then
+			return T1
+		elseif T2 >= 0 then
+			return T2
+		end
+		return nil
+	end
+
+	local SegmentLength : number = math.sqrt(SegmentLengthSq)
+	local SegmentUnit : Vector3 = SegmentDir / SegmentLength
+
+	-- Transform to cylinder-aligned space for easier math
+	-- We'll check against infinite cylinder first, then clamp to segment
+
+	local AO : Vector3 = Origin - SegmentA
+	local AOxD : Vector3 = AO:Cross(SegmentUnit)
+	local VxD : Vector3 = Direction:Cross(SegmentUnit)
+
+	local A : number = VxD:Dot(VxD)
+	local B : number = 2 * VxD:Dot(AOxD)
+	local C : number = AOxD:Dot(AOxD) - Radius * Radius
+
+	local Discriminant : number = B * B - 4 * A * C
+
+	local BestT : number? = nil
+
+	-- Check infinite cylinder intersection
+	if Discriminant >= 0 and A > 1e-10 then
+		local SqrtDisc : number = math.sqrt(Discriminant)
+		local T1 : number = (-B - SqrtDisc) / (2 * A)
+		local T2 : number = (-B + SqrtDisc) / (2 * A)
+
+		for _, T in { T1, T2 } do
+			if T >= 0 then
+				local HitPoint : Vector3 = Origin + Direction * T
+				local Proj : number = (HitPoint - SegmentA):Dot(SegmentUnit)
+
+				-- Check if hit is within segment bounds
+				if Proj >= 0 and Proj <= SegmentLength then
+					if BestT == nil or T < BestT then
+						BestT = T
+					end
+				end
+			end
+		end
+	end
+
+	-- Check sphere caps at both ends
+	for _, CapCenter in { SegmentA, SegmentB } do
+		local ToCap : Vector3 = Origin - CapCenter
+		local A2 : number = Direction:Dot(Direction)
+		local B2 : number = 2 * ToCap:Dot(Direction)
+		local C2 : number = ToCap:Dot(ToCap) - Radius * Radius
+
+		local Disc2 : number = B2 * B2 - 4 * A2 * C2
+		if Disc2 >= 0 then
+			local SqrtDisc2 : number = math.sqrt(Disc2)
+			local T1 : number = (-B2 - SqrtDisc2) / (2 * A2)
+			local T2 : number = (-B2 + SqrtDisc2) / (2 * A2)
+
+			for _, T in { T1, T2 } do
+				if T >= 0 then
+					local HitPoint : Vector3 = Origin + Direction * T
+					local Proj : number = (HitPoint - SegmentA):Dot(SegmentUnit)
+
+					-- Only count if outside the cylinder body (cap region)
+					if (CapCenter == SegmentA and Proj <= 0) or (CapCenter == SegmentB and Proj >= SegmentLength) then
+						if BestT == nil or T < BestT then
+							BestT = T
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return BestT
+end
+
+--[[
+	Raycast against a cylinder.
+
+	Returns hit distance or nil if no hit.
+	Checks both the cylindrical side surface and the flat circular caps.
+]]
+function Collision.RaycastAgainstCylinder(
+	Origin : Vector3,
+	Direction : Vector3,
+	TargetCylinder : Cylinder
+) : number?
+	local SegmentA : Vector3 = TargetCylinder.PointA
+	local SegmentB : Vector3 = TargetCylinder.PointB
+	local Radius : number = TargetCylinder.Radius
+	local AxisDir : Vector3 = TargetCylinder.AxisDirection
+	local Height : number = TargetCylinder.Height
+
+	local BestT : number? = nil
+
+	-- Check infinite cylinder intersection (side surface)
+	local AO : Vector3 = Origin - SegmentA
+	local AOxD : Vector3 = AO:Cross(AxisDir)
+	local VxD : Vector3 = Direction:Cross(AxisDir)
+
+	local A : number = VxD:Dot(VxD)
+	local B : number = 2 * VxD:Dot(AOxD)
+	local C : number = AOxD:Dot(AOxD) - Radius * Radius
+
+	local Discriminant : number = B * B - 4 * A * C
+
+	if Discriminant >= 0 and A > 1e-10 then
+		local SqrtDisc : number = math.sqrt(Discriminant)
+		local T1 : number = (-B - SqrtDisc) / (2 * A)
+		local T2 : number = (-B + SqrtDisc) / (2 * A)
+
+		for _, T in { T1, T2 } do
+			if T >= 0 then
+				local HitPoint : Vector3 = Origin + Direction * T
+				local Proj : number = (HitPoint - SegmentA):Dot(AxisDir)
+
+				-- Check if hit is within cylinder height
+				if Proj >= 0 and Proj <= Height then
+					if BestT == nil or T < BestT then
+						BestT = T
+					end
+				end
+			end
+		end
+	end
+
+	-- Check flat caps (disk intersection)
+	local Caps : { { Center : Vector3, Normal : Vector3 } } = {
+		{ Center = SegmentA, Normal = -AxisDir },
+		{ Center = SegmentB, Normal = AxisDir },
+	}
+
+	for _, Cap in Caps do
+		local Denom : number = Direction:Dot(Cap.Normal)
+
+		-- Check if ray is not parallel to cap plane
+		if math.abs(Denom) > 1e-8 then
+			local ToPlane : Vector3 = Cap.Center - Origin
+			local T : number = ToPlane:Dot(Cap.Normal) / Denom
+
+			if T >= 0 then
+				local HitPoint : Vector3 = Origin + Direction * T
+				local ToHit : Vector3 = HitPoint - Cap.Center
+				local DistFromCenterSq : number = ToHit:Dot(ToHit)
+
+				-- Check if hit is within cap radius
+				if DistFromCenterSq <= Radius * Radius then
+					if BestT == nil or T < BestT then
+						BestT = T
+					end
+				end
+			end
+		end
+	end
+
+	return BestT
+end
+
 --============================================================================
 -- Bounding Volume Hierarchy Convenience Functions
 --============================================================================
