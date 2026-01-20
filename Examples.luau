@@ -402,6 +402,9 @@ local function SpatialHashGridExample() : ()
 	Debug.DrawBox(BoxA, Color3.fromRGB(0, 162, 255))
 	Debug.DrawBox(BoxB, if HasNearby then Color3.fromRGB(255, 255, 0) else NOT_COLLIDING_COLOR)
 	Debug.DrawBox(BoxC, NOT_COLLIDING_COLOR)
+
+	Debug.DrawSpatialHashGrid(Grid)
+	print("  Grid cells visualized (green=few items, red=many items)")
 end
 
 --============================================================================
@@ -548,6 +551,9 @@ local function BoundingVolumeHierarchyExample() : ()
 	print(`  Leaves: {Statistics.LeafCount}`)
 	print(`  Maximum depth: {Statistics.MaximumDepth}`)
 	print(string.format("  Average leaf size: %.2f", Statistics.AverageLeafSize))
+
+	Debug.DrawBVH(Hierarchy, 3)
+	print("  BVH visualized (first 3 levels, color = depth)")
 
 	local QueryBox : Collision.Box = Collision.Box.New(
 		CFrame.new(0, 110, 0),
