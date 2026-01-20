@@ -12,16 +12,20 @@
 	- Bounding Volume Hierarchy queries
 	- Raycasting (box, capsule, cylinder)
 	- Penetration depth calculation
+	- Debug visualization
 ]]
 
 local Collision = require(script.Parent)
+local Debug = Collision.Debug
+
+local COLLIDING_COLOR : Color3 = Color3.fromRGB(255, 0, 0)
+local NOT_COLLIDING_COLOR : Color3 = Color3.fromRGB(0, 255, 0)
 
 --============================================================================
 -- Basic Collision Example
 --============================================================================
 
 local function BasicCollisionExample() : ()
-	-- Create two boxes
 	local BoxA : Collision.Box = Collision.Box.New(
 		CFrame.new(0, 0, 0),
 		Vector3.new(4, 4, 4)
@@ -32,14 +36,17 @@ local function BasicCollisionExample() : ()
 		Vector3.new(4, 4, 4)
 	)
 
-	-- Test collision
 	local IsColliding : boolean = Collision.TestBoxAgainstBox(BoxA, BoxB)
 	print(`Basic collision test: {IsColliding}`)
 
-	-- Move BoxB away
+	Debug.DrawBox(BoxA, if IsColliding then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+	Debug.DrawBox(BoxB, if IsColliding then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+
 	BoxB:UpdateCoordinateFrame(CFrame.new(10, 0, 0))
 	IsColliding = Collision.TestBoxAgainstBox(BoxA, BoxB)
 	print(`After moving apart: {IsColliding}`)
+
+	Debug.DrawBox(BoxB, if IsColliding then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
 end
 
 --============================================================================
@@ -49,43 +56,51 @@ end
 local function CapsuleCollisionExample() : ()
 	print("\n=== Capsule Collision Example ===\n")
 
-	-- Create two capsules (pills)
-	-- Capsule.New(CoordinateFrame, Height, Radius)
 	local CapsuleA : Collision.Capsule = Collision.Capsule.New(
-		CFrame.new(0, 0, 0),
-		4,  -- Height of the cylindrical part
-		1   -- Radius
-	)
-
-	local CapsuleB : Collision.Capsule = Collision.Capsule.New(
-		CFrame.new(2.5, 0, 0),
+		CFrame.new(0, 10, 0),
 		4,
 		1
 	)
 
-	-- Test collision
+	local CapsuleB : Collision.Capsule = Collision.Capsule.New(
+		CFrame.new(2.5, 10, 0),
+		4,
+		1
+	)
+
 	local IsColliding : boolean = Collision.TestCapsuleAgainstCapsule(CapsuleA, CapsuleB)
 	print(`Capsule collision test: {IsColliding}`)
 
-	-- Move CapsuleB away
-	CapsuleB:UpdateCoordinateFrame(CFrame.new(10, 0, 0))
+	Debug.DrawCapsule(CapsuleA, if IsColliding then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+	Debug.DrawCapsule(CapsuleB, if IsColliding then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+
+	CapsuleB:UpdateCoordinateFrame(CFrame.new(10, 10, 0))
 	IsColliding = Collision.TestCapsuleAgainstCapsule(CapsuleA, CapsuleB)
 	print(`After moving apart: {IsColliding}`)
 
-	-- Create capsule from two points
+	Debug.DrawCapsule(CapsuleB, if IsColliding then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+
 	local CapsuleC : Collision.Capsule = Collision.Capsule.FromPoints(
-		Vector3.new(0, -2, 0),
-		Vector3.new(0, 2, 0),
+		Vector3.new(0, 8, 5),
+		Vector3.new(0, 12, 5),
 		0.5
 	)
 	print(`CapsuleC position: {CapsuleC.Position}, height: {CapsuleC.Height}, radius: {CapsuleC.Radius}`)
 
-	-- Test capsule against sphere
-	local SphereHit : boolean = Collision.TestCapsuleAgainstSphere(CapsuleA, Vector3.new(2, 0, 0), 1)
+	Debug.DrawCapsule(CapsuleC, Color3.fromRGB(0, 162, 255))
+
+	local SphereCenter : Vector3 = Vector3.new(2, 10, 0)
+	local SphereRadius : number = 1
+	local SphereHit : boolean = Collision.TestCapsuleAgainstSphere(CapsuleA, SphereCenter, SphereRadius)
 	print(`Capsule vs sphere (touching): {SphereHit}`)
 
-	SphereHit = Collision.TestCapsuleAgainstSphere(CapsuleA, Vector3.new(10, 0, 0), 1)
+	Debug.DrawSphere(SphereCenter, SphereRadius, if SphereHit then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+
+	local SphereCenter2 : Vector3 = Vector3.new(10, 10, 5)
+	SphereHit = Collision.TestCapsuleAgainstSphere(CapsuleA, SphereCenter2, SphereRadius)
 	print(`Capsule vs sphere (apart): {SphereHit}`)
+
+	Debug.DrawSphere(SphereCenter2, SphereRadius, if SphereHit then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
 end
 
 --============================================================================
@@ -95,35 +110,42 @@ end
 local function CylinderCollisionExample() : ()
 	print("\n=== Cylinder Collision Example ===\n")
 
-	-- Create two cylinders
-	-- Cylinder.New(CoordinateFrame, Height, Radius)
 	local CylinderA : Collision.Cylinder = Collision.Cylinder.New(
-		CFrame.new(0, 0, 0),
-		4,  -- Height
-		1   -- Radius
-	)
-
-	local CylinderB : Collision.Cylinder = Collision.Cylinder.New(
-		CFrame.new(2.5, 0, 0),
+		CFrame.new(0, 20, 0),
 		4,
 		1
 	)
 
-	-- Test collision
+	local CylinderB : Collision.Cylinder = Collision.Cylinder.New(
+		CFrame.new(2.5, 20, 0),
+		4,
+		1
+	)
+
 	local IsColliding : boolean = Collision.TestCylinderAgainstCylinder(CylinderA, CylinderB)
 	print(`Cylinder collision test: {IsColliding}`)
 
-	-- Move CylinderB away
-	CylinderB:UpdateCoordinateFrame(CFrame.new(10, 0, 0))
+	Debug.DrawCylinder(CylinderA, if IsColliding then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+	Debug.DrawCylinder(CylinderB, if IsColliding then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+
+	CylinderB:UpdateCoordinateFrame(CFrame.new(10, 20, 0))
 	IsColliding = Collision.TestCylinderAgainstCylinder(CylinderA, CylinderB)
 	print(`After moving apart: {IsColliding}`)
 
-	-- Test cylinder against sphere
-	local SphereHit : boolean = Collision.TestCylinderAgainstSphere(CylinderA, Vector3.new(2, 0, 0), 1)
+	Debug.DrawCylinder(CylinderB, if IsColliding then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+
+	local SphereCenter : Vector3 = Vector3.new(2, 20, 0)
+	local SphereRadius : number = 1
+	local SphereHit : boolean = Collision.TestCylinderAgainstSphere(CylinderA, SphereCenter, SphereRadius)
 	print(`Cylinder vs sphere (touching): {SphereHit}`)
 
-	SphereHit = Collision.TestCylinderAgainstSphere(CylinderA, Vector3.new(10, 0, 0), 1)
+	Debug.DrawSphere(SphereCenter, SphereRadius, if SphereHit then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+
+	local SphereCenter2 : Vector3 = Vector3.new(10, 20, 5)
+	SphereHit = Collision.TestCylinderAgainstSphere(CylinderA, SphereCenter2, SphereRadius)
 	print(`Cylinder vs sphere (apart): {SphereHit}`)
+
+	Debug.DrawSphere(SphereCenter2, SphereRadius, if SphereHit then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
 end
 
 --============================================================================
@@ -133,40 +155,41 @@ end
 local function MixedShapeCollisionExample() : ()
 	print("\n=== Mixed Shape Collision Example ===\n")
 
-	-- Create different shapes
 	local BoxA : Collision.Box = Collision.Box.New(
-		CFrame.new(0, 0, 0),
+		CFrame.new(0, 30, 0),
 		Vector3.new(4, 4, 4)
 	)
 
 	local CapsuleA : Collision.Capsule = Collision.Capsule.New(
-		CFrame.new(3, 0, 0),
+		CFrame.new(3, 30, 0),
 		4,
 		1
 	)
 
 	local CylinderA : Collision.Cylinder = Collision.Cylinder.New(
-		CFrame.new(6, 0, 0),
+		CFrame.new(6, 30, 0),
 		4,
 		1
 	)
 
-	-- Test capsule against box
 	local CapsuleBoxHit : boolean = Collision.TestCapsuleAgainstBox(CapsuleA, BoxA)
 	print(`Capsule vs Box: {CapsuleBoxHit}`)
 
-	-- Test cylinder against box
 	local CylinderBoxHit : boolean = Collision.TestCylinderAgainstBox(CylinderA, BoxA)
 	print(`Cylinder vs Box: {CylinderBoxHit}`)
 
-	-- Test cylinder against capsule
 	local CylinderCapsuleHit : boolean = Collision.TestCylinderAgainstCapsule(CylinderA, CapsuleA)
 	print(`Cylinder vs Capsule: {CylinderCapsuleHit}`)
 
-	-- Move capsule to overlap with cylinder
-	CapsuleA:UpdateCoordinateFrame(CFrame.new(5, 0, 0))
+	Debug.DrawBox(BoxA, Color3.fromRGB(0, 162, 255))
+	Debug.DrawCapsule(CapsuleA, if CapsuleBoxHit then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+	Debug.DrawCylinder(CylinderA, if CylinderBoxHit or CylinderCapsuleHit then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+
+	CapsuleA:UpdateCoordinateFrame(CFrame.new(5, 30, 0))
 	CylinderCapsuleHit = Collision.TestCylinderAgainstCapsule(CylinderA, CapsuleA)
 	print(`Cylinder vs Capsule (overlapping): {CylinderCapsuleHit}`)
+
+	Debug.DrawCapsule(CapsuleA, if CylinderCapsuleHit then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
 end
 
 --============================================================================
@@ -176,21 +199,23 @@ end
 local function CapsuleCylinderPenetrationExample() : ()
 	print("\n=== Capsule/Cylinder Penetration Depth Example ===\n")
 
-	-- Capsule penetration test
 	local CapsuleA : Collision.Capsule = Collision.Capsule.New(
-		CFrame.new(0, 0, 0),
+		CFrame.new(0, 40, 0),
 		4,
 		1
 	)
 
 	local CapsuleB : Collision.Capsule = Collision.Capsule.New(
-		CFrame.new(1.5, 0, 0),  -- Overlapping
+		CFrame.new(1.5, 40, 0),
 		4,
 		1
 	)
 
 	local IsColliding : boolean, Depth : number, Axis : Vector3?, PointA : Vector3, PointB : Vector3 =
 		Collision.TestCapsuleAgainstCapsuleWithPenetration(CapsuleA, CapsuleB)
+
+	Debug.DrawCapsule(CapsuleA, Color3.fromRGB(0, 162, 255))
+	Debug.DrawCapsule(CapsuleB, Color3.fromRGB(255, 170, 0))
 
 	if IsColliding and Axis then
 		print("Capsule collision detected!")
@@ -199,17 +224,18 @@ local function CapsuleCylinderPenetrationExample() : ()
 		print(`  Closest point on A: {PointA}`)
 		print(`  Closest point on B: {PointB}`)
 		print(`  Move CapsuleB by: {Axis * Depth} to separate`)
+
+		Debug.DrawCollisionResult(PointA, PointB, Axis)
 	end
 
-	-- Cylinder penetration test
 	local CylinderA : Collision.Cylinder = Collision.Cylinder.New(
-		CFrame.new(0, 0, 5),
+		CFrame.new(0, 40, 5),
 		4,
 		1
 	)
 
 	local CylinderB : Collision.Cylinder = Collision.Cylinder.New(
-		CFrame.new(1.5, 0, 5),  -- Overlapping
+		CFrame.new(1.5, 40, 5),
 		4,
 		1
 	)
@@ -217,11 +243,16 @@ local function CapsuleCylinderPenetrationExample() : ()
 	local CylColliding : boolean, CylDepth : number, CylAxis : Vector3?, CylPointA : Vector3, CylPointB : Vector3 =
 		Collision.TestCylinderAgainstCylinderWithPenetration(CylinderA, CylinderB)
 
+	Debug.DrawCylinder(CylinderA, Color3.fromRGB(0, 162, 255))
+	Debug.DrawCylinder(CylinderB, Color3.fromRGB(255, 170, 0))
+
 	if CylColliding and CylAxis then
 		print("\nCylinder collision detected!")
 		print(`  Penetration depth: {CylDepth}`)
 		print(`  Separation axis: {CylAxis}`)
 		print(`  Move CylinderB by: {CylAxis * CylDepth} to separate`)
+
+		Debug.DrawCollisionResult(CylPointA, CylPointB, CylAxis)
 	end
 end
 
@@ -232,79 +263,84 @@ end
 local function CapsuleCylinderRaycastExample() : ()
 	print("\n=== Capsule/Cylinder Raycast Example ===\n")
 
-	-- Create a capsule
-	local Capsule : Collision.Capsule = Collision.Capsule.New(
-		CFrame.new(5, 0, 0),
+	local TargetCapsule : Collision.Capsule = Collision.Capsule.New(
+		CFrame.new(5, 50, 0),
 		4,
 		1
 	)
 
-	-- Ray from origin pointing right
-	local CapsuleHit : number? = Collision.RaycastAgainstCapsule(
-		Vector3.new(0, 0, 0),
-		Vector3.new(1, 0, 0),
-		Capsule
-	)
+	Debug.DrawCapsule(TargetCapsule, Color3.fromRGB(255, 170, 0))
+
+	local RayOrigin1 : Vector3 = Vector3.new(0, 50, 0)
+	local RayDir1 : Vector3 = Vector3.new(1, 0, 0)
+	local CapsuleHit : number? = Collision.RaycastAgainstCapsule(RayOrigin1, RayDir1, TargetCapsule)
 
 	if CapsuleHit then
 		print(`Capsule ray hit at distance: {CapsuleHit}`)
+		local HitPoint : Vector3 = RayOrigin1 + RayDir1 * CapsuleHit
+		Debug.DrawLine(RayOrigin1, HitPoint, COLLIDING_COLOR)
+		Debug.DrawPoint(HitPoint, COLLIDING_COLOR)
 	else
 		print("Capsule ray missed")
+		Debug.DrawRay(RayOrigin1, RayDir1, 10, NOT_COLLIDING_COLOR)
 	end
 
-	-- Ray pointing at capsule cap (sphere end)
-	local CapHit : number? = Collision.RaycastAgainstCapsule(
-		Vector3.new(5, 5, 0),
-		Vector3.new(0, -1, 0),
-		Capsule
-	)
+	local RayOrigin2 : Vector3 = Vector3.new(5, 55, 0)
+	local RayDir2 : Vector3 = Vector3.new(0, -1, 0)
+	local CapHit : number? = Collision.RaycastAgainstCapsule(RayOrigin2, RayDir2, TargetCapsule)
 
 	if CapHit then
 		print(`Capsule cap ray hit at distance: {CapHit}`)
+		local HitPoint : Vector3 = RayOrigin2 + RayDir2 * CapHit
+		Debug.DrawLine(RayOrigin2, HitPoint, COLLIDING_COLOR)
+		Debug.DrawPoint(HitPoint, COLLIDING_COLOR)
 	else
 		print("Capsule cap ray missed")
+		Debug.DrawRay(RayOrigin2, RayDir2, 10, NOT_COLLIDING_COLOR)
 	end
 
-	-- Create a cylinder
-	local Cylinder : Collision.Cylinder = Collision.Cylinder.New(
-		CFrame.new(5, 0, 5),
+	local TargetCylinder : Collision.Cylinder = Collision.Cylinder.New(
+		CFrame.new(5, 50, 10),
 		4,
 		1
 	)
 
-	-- Ray from origin pointing at cylinder
-	local CylinderHit : number? = Collision.RaycastAgainstCylinder(
-		Vector3.new(0, 0, 5),
-		Vector3.new(1, 0, 0),
-		Cylinder
-	)
+	Debug.DrawCylinder(TargetCylinder, Color3.fromRGB(255, 170, 0))
+
+	local RayOrigin3 : Vector3 = Vector3.new(0, 50, 10)
+	local RayDir3 : Vector3 = Vector3.new(1, 0, 0)
+	local CylinderHit : number? = Collision.RaycastAgainstCylinder(RayOrigin3, RayDir3, TargetCylinder)
 
 	if CylinderHit then
 		print(`Cylinder side ray hit at distance: {CylinderHit}`)
+		local HitPoint : Vector3 = RayOrigin3 + RayDir3 * CylinderHit
+		Debug.DrawLine(RayOrigin3, HitPoint, COLLIDING_COLOR)
+		Debug.DrawPoint(HitPoint, COLLIDING_COLOR)
 	else
 		print("Cylinder side ray missed")
+		Debug.DrawRay(RayOrigin3, RayDir3, 10, NOT_COLLIDING_COLOR)
 	end
 
-	-- Ray pointing at cylinder cap (flat end)
-	local CylinderCapHit : number? = Collision.RaycastAgainstCylinder(
-		Vector3.new(5, 5, 5),
-		Vector3.new(0, -1, 0),
-		Cylinder
-	)
+	local RayOrigin4 : Vector3 = Vector3.new(5, 55, 10)
+	local RayDir4 : Vector3 = Vector3.new(0, -1, 0)
+	local CylinderCapHit : number? = Collision.RaycastAgainstCylinder(RayOrigin4, RayDir4, TargetCylinder)
 
 	if CylinderCapHit then
 		print(`Cylinder cap ray hit at distance: {CylinderCapHit}`)
+		local HitPoint : Vector3 = RayOrigin4 + RayDir4 * CylinderCapHit
+		Debug.DrawLine(RayOrigin4, HitPoint, COLLIDING_COLOR)
+		Debug.DrawPoint(HitPoint, COLLIDING_COLOR)
 	else
 		print("Cylinder cap ray missed")
+		Debug.DrawRay(RayOrigin4, RayDir4, 10, NOT_COLLIDING_COLOR)
 	end
 
-	-- Ray missing the cylinder
-	local CylinderMiss : number? = Collision.RaycastAgainstCylinder(
-		Vector3.new(0, 0, 5),
-		Vector3.new(-1, 0, 0),
-		Cylinder
-	)
+	local RayOrigin5 : Vector3 = Vector3.new(0, 50, 10)
+	local RayDir5 : Vector3 = Vector3.new(-1, 0, 0)
+	local CylinderMiss : number? = Collision.RaycastAgainstCylinder(RayOrigin5, RayDir5, TargetCylinder)
 	print(`Cylinder ray pointing away: {if CylinderMiss then "hit" else "missed"}`)
+
+	Debug.DrawRay(RayOrigin5, RayDir5, 5, NOT_COLLIDING_COLOR)
 end
 
 --============================================================================
@@ -312,15 +348,6 @@ end
 --============================================================================
 
 local function PartCollisionExample() : ()
-	-- This would be used in Roblox with actual BaseParts
-	-- local PartA : BasePart = workspace.PartA
-	-- local PartB : BasePart = workspace.PartB
-
-	-- local BoxA : Collision.Box = Collision.Box.FromPart(PartA)
-	-- local BoxB : Collision.Box = Collision.Box.FromPart(PartB)
-
-	-- local IsColliding : boolean = Collision.TestBoxAgainstBox(BoxA, BoxB)
-
 	print("Part collision example (requires actual Roblox parts)")
 end
 
@@ -329,22 +356,23 @@ end
 --============================================================================
 
 local function RawSeparatingAxisTheoremExample() : ()
-	-- You can use GetBoxData directly if you want to manage data yourself
-	local CoordinateFrameA : CFrame = CFrame.new(0, 0, 0)
-	local SizeA : Vector3 = Vector3.new(4, 4, 4)  -- Cubes work correctly!
+	local CoordinateFrameA : CFrame = CFrame.new(0, 60, 0)
+	local SizeA : Vector3 = Vector3.new(4, 4, 4)
 	local VerticesA : { Vector3 }, AxesA : { Collision.Axis } = Collision.Box.GetBoxData(CoordinateFrameA, SizeA)
 
-	local CoordinateFrameB : CFrame = CFrame.new(3, 0, 0)
+	local CoordinateFrameB : CFrame = CFrame.new(3, 60, 0)
 	local SizeB : Vector3 = Vector3.new(4, 4, 4)
 	local VerticesB : { Vector3 }, AxesB : { Collision.Axis } = Collision.Box.GetBoxData(CoordinateFrameB, SizeB)
 
-	-- Direct Separating Axis Theorem test
 	local IsColliding : boolean = Collision.SeparatingAxisTheorem.Test(
 		CoordinateFrameA, VerticesA, AxesA,
 		CoordinateFrameB, VerticesB, AxesB
 	)
 
 	print(`Raw Separating Axis Theorem test: {IsColliding}`)
+
+	Debug.DrawBoxFromCFrame(CoordinateFrameA, SizeA, if IsColliding then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+	Debug.DrawBoxFromCFrame(CoordinateFrameB, SizeB, if IsColliding then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
 end
 
 --============================================================================
@@ -352,13 +380,11 @@ end
 --============================================================================
 
 local function SpatialHashGridExample() : ()
-	-- Create a spatial hash grid with cell size 5.5
 	local Grid : Collision.SpatialHashGrid<string> = Collision.SpatialHashGrid.New(5.5)
 
-	-- Create some boxes and insert them
-	local BoxA : Collision.Box = Collision.Box.New(CFrame.new(0, 0, 0), Vector3.new(2, 5, 1))
-	local BoxB : Collision.Box = Collision.Box.New(CFrame.new(3, 0, 0), Vector3.new(2, 2, 2))
-	local BoxC : Collision.Box = Collision.Box.New(CFrame.new(100, 0, 0), Vector3.new(2, 2, 2))
+	local BoxA : Collision.Box = Collision.Box.New(CFrame.new(0, 70, 0), Vector3.new(2, 5, 1))
+	local BoxB : Collision.Box = Collision.Box.New(CFrame.new(3, 70, 0), Vector3.new(2, 2, 2))
+	local BoxC : Collision.Box = Collision.Box.New(CFrame.new(10, 70, 0), Vector3.new(2, 2, 2))
 
 	Grid:Insert(BoxA, "ObjectA")
 	Grid:Insert(BoxB, "ObjectB")
@@ -366,13 +392,16 @@ local function SpatialHashGridExample() : ()
 
 	print(`Grid cell count: {Grid:GetCellCount()}`)
 
-	-- Query near BoxA (broad-phase only)
 	local NearbyObjects : { string } = Grid:Query(BoxA)
 	print(`Nearby objects (broad-phase): {table.concat(NearbyObjects, ", ")}`)
 
-	-- Query with exact Separating Axis Theorem test
 	local CollidingObjects : { string } = Grid:QueryExact(BoxA)
 	print(`Colliding objects (exact): {table.concat(CollidingObjects, ", ")}`)
+
+	local HasNearby : boolean = #NearbyObjects > 1
+	Debug.DrawBox(BoxA, Color3.fromRGB(0, 162, 255))
+	Debug.DrawBox(BoxB, if HasNearby then Color3.fromRGB(255, 255, 0) else NOT_COLLIDING_COLOR)
+	Debug.DrawBox(BoxC, NOT_COLLIDING_COLOR)
 end
 
 --============================================================================
@@ -380,20 +409,31 @@ end
 --============================================================================
 
 local function QueryExamples() : ()
-	local Box : Collision.Box = Collision.Box.New(
-		CFrame.new(0, 0, 0),
+	local TargetBox : Collision.Box = Collision.Box.New(
+		CFrame.new(0, 80, 0),
 		Vector3.new(4, 4, 4)
 	)
 
-	-- Point inside test
-	local PointInside : boolean = Collision.TestPointInsideBox(Vector3.new(1, 1, 1), Box)
-	local PointOutside : boolean = Collision.TestPointInsideBox(Vector3.new(10, 0, 0), Box)
+	Debug.DrawBox(TargetBox, Color3.fromRGB(0, 162, 255))
+
+	local PointInsidePos : Vector3 = Vector3.new(1, 81, 1)
+	local PointOutsidePos : Vector3 = Vector3.new(10, 80, 0)
+	local PointInside : boolean = Collision.TestPointInsideBox(PointInsidePos, TargetBox)
+	local PointOutside : boolean = Collision.TestPointInsideBox(PointOutsidePos, TargetBox)
 	print(`Point inside: {PointInside}, Point outside: {PointOutside}`)
 
-	-- Sphere collision test
-	local SphereColliding : boolean = Collision.TestSphereAgainstBox(Vector3.new(3, 0, 0), 2, Box)
-	local SphereNotColliding : boolean = Collision.TestSphereAgainstBox(Vector3.new(10, 0, 0), 2, Box)
+	Debug.DrawPoint(PointInsidePos, if PointInside then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+	Debug.DrawPoint(PointOutsidePos, if PointOutside then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+
+	local SphereCollidingPos : Vector3 = Vector3.new(3, 80, 0)
+	local SphereNotCollidingPos : Vector3 = Vector3.new(10, 80, 5)
+	local SphereRadius : number = 2
+	local SphereColliding : boolean = Collision.TestSphereAgainstBox(SphereCollidingPos, SphereRadius, TargetBox)
+	local SphereNotColliding : boolean = Collision.TestSphereAgainstBox(SphereNotCollidingPos, SphereRadius, TargetBox)
 	print(`Sphere colliding: {SphereColliding}, Sphere not colliding: {SphereNotColliding}`)
+
+	Debug.DrawSphere(SphereCollidingPos, SphereRadius, if SphereColliding then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+	Debug.DrawSphere(SphereNotCollidingPos, SphereRadius, if SphereNotColliding then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
 end
 
 --============================================================================
@@ -401,32 +441,33 @@ end
 --============================================================================
 
 local function RaycastExample() : ()
-	local Box : Collision.Box = Collision.Box.New(
-		CFrame.new(5, 0, 0),
+	local TargetBox : Collision.Box = Collision.Box.New(
+		CFrame.new(5, 90, 0),
 		Vector3.new(2, 2, 2)
 	)
 
-	-- Ray from origin pointing right
-	local HitDistance : number? = Collision.RaycastAgainstBox(
-		Vector3.new(0, 0, 0),
-		Vector3.new(1, 0, 0),
-		Box
-	)
+	Debug.DrawBox(TargetBox, Color3.fromRGB(255, 170, 0))
+
+	local RayOrigin1 : Vector3 = Vector3.new(0, 90, 0)
+	local RayDir1 : Vector3 = Vector3.new(1, 0, 0)
+	local HitDistance : number? = Collision.RaycastAgainstBox(RayOrigin1, RayDir1, TargetBox)
 
 	if HitDistance then
 		print(`Ray hit at distance: {HitDistance}`)
+		local HitPoint : Vector3 = RayOrigin1 + RayDir1 * HitDistance
+		Debug.DrawLine(RayOrigin1, HitPoint, COLLIDING_COLOR)
+		Debug.DrawPoint(HitPoint, COLLIDING_COLOR)
 	else
 		print("Ray missed")
+		Debug.DrawRay(RayOrigin1, RayDir1, 10, NOT_COLLIDING_COLOR)
 	end
 
-	-- Ray pointing away
-	local MissDistance : number? = Collision.RaycastAgainstBox(
-		Vector3.new(0, 0, 0),
-		Vector3.new(-1, 0, 0),
-		Box
-	)
+	local RayOrigin2 : Vector3 = Vector3.new(0, 90, 0)
+	local RayDir2 : Vector3 = Vector3.new(-1, 0, 0)
+	local MissDistance : number? = Collision.RaycastAgainstBox(RayOrigin2, RayDir2, TargetBox)
 
 	print(`Ray pointing away: {if MissDistance then "hit" else "missed"}`)
+	Debug.DrawRay(RayOrigin2, RayDir2, 5, NOT_COLLIDING_COLOR)
 end
 
 --============================================================================
@@ -435,12 +476,12 @@ end
 
 local function PenetrationDepthExample() : ()
 	local BoxA : Collision.Box = Collision.Box.New(
-		CFrame.new(0, 0, 0),
-		Vector3.new(4, 4, 4)  -- Cubes work correctly!
+		CFrame.new(0, 100, 0),
+		Vector3.new(4, 4, 4)
 	)
 
 	local BoxB : Collision.Box = Collision.Box.New(
-		CFrame.new(3, 0, 0),
+		CFrame.new(3, 100, 0),
 		Vector3.new(4, 4, 4)
 	)
 
@@ -449,14 +490,21 @@ local function PenetrationDepthExample() : ()
 		BoxB.CoordinateFrame, BoxB.Vertices, BoxB.Axes
 	)
 
+	Debug.DrawBox(BoxA, Color3.fromRGB(0, 162, 255))
+	Debug.DrawBox(BoxB, Color3.fromRGB(255, 170, 0))
+
 	if IsColliding and Depth and Axis then
 		print("Collision detected!")
 		print(`Penetration depth: {Depth}`)
 		print(`Separation axis: {Axis}`)
 
-		-- To separate the boxes, move BoxB by: Axis * Depth
 		local Separation : Vector3 = Axis * Depth
 		print(`Move BoxB by: {Separation} to separate`)
+
+		local CenterA : Vector3 = BoxA.Position
+		local CenterB : Vector3 = BoxB.Position
+		Debug.DrawLine(CenterA, CenterB, COLLIDING_COLOR)
+		Debug.DrawRay(CenterB, Axis, Depth, Color3.fromRGB(0, 255, 0))
 	end
 end
 
@@ -465,49 +513,48 @@ end
 --============================================================================
 
 local function BoundingVolumeHierarchyExample() : ()
-	-- Create many boxes in random positions
 	local Boxes : { Collision.Box } = {}
-	local BoxCount : number = 1000
+	local BoxCount : number = 100
 
 	for Index = 1, BoxCount do
 		local NewBox : Collision.Box = Collision.Box.New(
 			CFrame.new(
-				math.random(-100, 100),
-				math.random(-100, 100),
-				math.random(-100, 100)
+				math.random(-50, 50),
+				110 + math.random(-50, 50),
+				math.random(-50, 50)
 			) * CFrame.Angles(
 				math.random() * math.pi,
 				math.random() * math.pi,
 				math.random() * math.pi
 			),
 			Vector3.new(
-				math.random(1, 5),
-				math.random(1, 5),
-				math.random(1, 5)
+				math.random(1, 3),
+				math.random(1, 3),
+				math.random(1, 3)
 			)
 		)
 		Boxes[Index] = NewBox
+		Debug.DrawBox(NewBox, Color3.fromRGB(100, 100, 100))
 	end
 
-	-- Build Bounding Volume Hierarchy from boxes
 	local StartTime : number = os.clock()
 	local Hierarchy : Collision.BoundingVolumeHierarchy<Collision.Box> = Collision.BuildBoundingVolumeHierarchyFromBoxes(Boxes)
 	local BuildTime : number = os.clock() - StartTime
 
 	print(string.format("Built Bounding Volume Hierarchy with %d boxes in %.2fms", BoxCount, BuildTime * 1000))
 
-	-- Get statistics
 	local Statistics : Collision.BoundingVolumeHierarchyStatistics = Collision.BoundingVolumeHierarchy.GetStatistics(Hierarchy)
 	print(`  Nodes: {Statistics.NodeCount}`)
 	print(`  Leaves: {Statistics.LeafCount}`)
 	print(`  Maximum depth: {Statistics.MaximumDepth}`)
 	print(string.format("  Average leaf size: %.2f", Statistics.AverageLeafSize))
 
-	-- Query with a box
 	local QueryBox : Collision.Box = Collision.Box.New(
-		CFrame.new(0, 0, 0),
+		CFrame.new(0, 110, 0),
 		Vector3.new(20, 20, 20)
 	)
+
+	Debug.DrawWireframeBox(QueryBox.CoordinateFrame, QueryBox.Size, Color3.fromRGB(255, 255, 0))
 
 	StartTime = os.clock()
 	local Candidates : { Collision.Box } = Collision.QueryBoundingVolumeHierarchy(Hierarchy, QueryBox)
@@ -515,7 +562,10 @@ local function BoundingVolumeHierarchyExample() : ()
 
 	print(string.format("Query found %d candidates in %.2fµs", #Candidates, QueryTime * 1000000))
 
-	-- Query with exact Separating Axis Theorem test
+	for _, CandidateBox in Candidates do
+		Debug.DrawBox(CandidateBox, Color3.fromRGB(255, 170, 0))
+	end
+
 	StartTime = os.clock()
 	local ExactResults : { Collision.Box } = Collision.QueryBoundingVolumeHierarchyExact(Hierarchy, QueryBox, function(Box : Collision.Box) : Collision.Box
 		return Box
@@ -524,27 +574,39 @@ local function BoundingVolumeHierarchyExample() : ()
 
 	print(string.format("Exact query found %d collisions in %.2fµs", #ExactResults, ExactTime * 1000000))
 
-	-- Sphere query
+	for _, CollisionBox in ExactResults do
+		Debug.DrawBox(CollisionBox, COLLIDING_COLOR)
+	end
+
+	local SphereCenter : Vector3 = Vector3.new(0, 110, 0)
+	local SphereRadius : number = 15
 	StartTime = os.clock()
-	local SphereHits : { Collision.Box } = Collision.QueryBoundingVolumeHierarchyWithSphere(Hierarchy, Vector3.new(0, 0, 0), 15)
+	local SphereHits : { Collision.Box } = Collision.QueryBoundingVolumeHierarchyWithSphere(Hierarchy, SphereCenter, SphereRadius)
 	local SphereTime : number = os.clock() - StartTime
 
 	print(string.format("Sphere query found %d hits in %.2fµs", #SphereHits, SphereTime * 1000000))
 
-	-- Raycast
+	Debug.DrawSphere(SphereCenter, SphereRadius, Color3.fromRGB(255, 85, 255))
+
+	local RayOrigin : Vector3 = Vector3.new(-100, 110, 0)
+	local RayDirection : Vector3 = Vector3.new(1, 0, 0)
 	StartTime = os.clock()
 	local RayHit : Collision.RaycastHit<Collision.Box>? = Collision.RaycastAgainstBoundingVolumeHierarchy(
 		Hierarchy,
-		Vector3.new(-100, 0, 0),
-		Vector3.new(1, 0, 0),
+		RayOrigin,
+		RayDirection,
 		200
 	)
 	local RayTime : number = os.clock() - StartTime
 
 	if RayHit then
 		print(string.format("Raycast hit at distance %.2f in %.2fµs", RayHit.Distance, RayTime * 1000000))
+		local HitPoint : Vector3 = RayOrigin + RayDirection * RayHit.Distance
+		Debug.DrawLine(RayOrigin, HitPoint, COLLIDING_COLOR)
+		Debug.DrawPoint(HitPoint, COLLIDING_COLOR)
 	else
 		print(string.format("Raycast missed in %.2fµs", RayTime * 1000000))
+		Debug.DrawRay(RayOrigin, RayDirection, 200, NOT_COLLIDING_COLOR)
 	end
 end
 
@@ -558,9 +620,7 @@ local function BoundingVolumeHierarchyVersusSpatialHashGridComparison() : ()
 	local BoxCount : number = 5000
 	local Boxes : { Collision.Box } = {}
 
-	-- Create boxes with non-uniform distribution (clustered)
 	for Index = 1, BoxCount do
-		-- Create clusters
 		local ClusterX : number = math.floor(math.random(0, 4)) * 50
 		local ClusterY : number = math.floor(math.random(0, 4)) * 50
 		local ClusterZ : number = math.floor(math.random(0, 4)) * 50
@@ -576,12 +636,10 @@ local function BoundingVolumeHierarchyVersusSpatialHashGridComparison() : ()
 		Boxes[Index] = NewBox
 	end
 
-	-- Build Bounding Volume Hierarchy
 	local StartTime : number = os.clock()
 	local Hierarchy : Collision.BoundingVolumeHierarchy<Collision.Box> = Collision.BuildBoundingVolumeHierarchyFromBoxes(Boxes)
 	local HierarchyBuildTime : number = os.clock() - StartTime
 
-	-- Build Spatial Hash Grid
 	StartTime = os.clock()
 	local Grid : Collision.SpatialHashGrid<number> = Collision.SpatialHashGrid.New(5.5)
 	for Index, Box in Boxes do
@@ -593,7 +651,6 @@ local function BoundingVolumeHierarchyVersusSpatialHashGridComparison() : ()
 	print(string.format("  Bounding Volume Hierarchy: %.2fms", HierarchyBuildTime * 1000))
 	print(string.format("  Spatial Hash Grid: %.2fms", GridBuildTime * 1000))
 
-	-- Query comparison
 	local QueryBox : Collision.Box = Collision.Box.New(
 		CFrame.new(100, 100, 100),
 		Vector3.new(30, 30, 30)
@@ -601,7 +658,6 @@ local function BoundingVolumeHierarchyVersusSpatialHashGridComparison() : ()
 
 	local Iterations : number = 1000
 
-	-- Bounding Volume Hierarchy queries
 	StartTime = os.clock()
 	local HierarchyResults : number = 0
 	for _ = 1, Iterations do
@@ -609,7 +665,6 @@ local function BoundingVolumeHierarchyVersusSpatialHashGridComparison() : ()
 	end
 	local HierarchyQueryTime : number = (os.clock() - StartTime) / Iterations
 
-	-- Spatial Hash Grid queries
 	StartTime = os.clock()
 	local GridResults : number = 0
 	for _ = 1, Iterations do
@@ -622,7 +677,6 @@ local function BoundingVolumeHierarchyVersusSpatialHashGridComparison() : ()
 	print(string.format("  Spatial Hash Grid: %.2fµs (%d candidates)", GridQueryTime * 1000000, GridResults))
 	print(string.format("  Bounding Volume Hierarchy is %.1fx faster", GridQueryTime / HierarchyQueryTime))
 
-	-- Raycast comparison
 	local Origin : Vector3 = Vector3.new(-100, 100, 100)
 	local Direction : Vector3 = Vector3.new(1, 0, 0)
 
@@ -635,6 +689,33 @@ local function BoundingVolumeHierarchyVersusSpatialHashGridComparison() : ()
 	print(`\nRaycast times (average of {Iterations} iterations):`)
 	print(string.format("  Bounding Volume Hierarchy: %.2fµs", HierarchyRayTime * 1000000))
 	print(`  (Spatial Hash Grid doesn't support raycasting)`)
+end
+
+--============================================================================
+-- Run All Examples with Debug Visualization
+--============================================================================
+
+local function RunAllWithDebug() : ()
+	Debug.Enable()
+	Debug.SetTransparency(0.5)
+
+	print("=== Running All Examples with Debug Visualization ===\n")
+
+	BasicCollisionExample()
+	CapsuleCollisionExample()
+	CylinderCollisionExample()
+	MixedShapeCollisionExample()
+	CapsuleCylinderPenetrationExample()
+	CapsuleCylinderRaycastExample()
+	RawSeparatingAxisTheoremExample()
+	SpatialHashGridExample()
+	QueryExamples()
+	RaycastExample()
+	PenetrationDepthExample()
+	BoundingVolumeHierarchyExample()
+
+	print("\n=== Debug Visualization Complete ===")
+	print("Call Debug.Clear() to remove visualizations")
 end
 
 --============================================================================
@@ -656,4 +737,5 @@ return {
 	PenetrationDepth = PenetrationDepthExample,
 	BoundingVolumeHierarchy = BoundingVolumeHierarchyExample,
 	BoundingVolumeHierarchyVersusSpatialHashGrid = BoundingVolumeHierarchyVersusSpatialHashGridComparison,
+	RunAllWithDebug = RunAllWithDebug,
 }
