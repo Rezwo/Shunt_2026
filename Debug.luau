@@ -4,6 +4,8 @@
 local Box = require(script.Parent.Box)
 local Capsule = require(script.Parent.Capsule)
 local Cylinder = require(script.Parent.Cylinder)
+local BoundingVolumeHierarchy = require(script.Parent.BoundingVolumeHierarchy)
+local SpatialHashGrid = require(script.Parent.SpatialHashGrid)
 
 local table_insert : <T>(t: {T}, v: T) -> () = table.insert
 local table_clear : <T>(t: {T}) -> () = table.clear
@@ -594,6 +596,187 @@ function Debug.DrawWireframeBox(CF : CFrame, Size : Vector3, Color : Color3?, Li
 		end
 
 		LineAdornment.Parent = Part
+	end
+
+	table_insert(Debug.Adornees, Container)
+
+	if Life > 0 then
+		ScheduleDestroy(Container, Life)
+	end
+
+	return Container
+end
+
+local DEPTH_COLORS : { Color3 } = {
+	Color3.fromRGB(255, 0, 0),
+	Color3.fromRGB(255, 127, 0),
+	Color3.fromRGB(255, 255, 0),
+	Color3.fromRGB(0, 255, 0),
+	Color3.fromRGB(0, 255, 255),
+	Color3.fromRGB(0, 127, 255),
+	Color3.fromRGB(127, 0, 255),
+	Color3.fromRGB(255, 0, 255),
+}
+
+function Debug.DrawBVH<DataType>(
+	Hierarchy : BoundingVolumeHierarchy.BoundingVolumeHierarchy<DataType>,
+	MaxDepth : number?,
+	ShowLeafsOnly : boolean?,
+	Lifetime : number?
+) : Folder?
+	if not Debug.Config.Enabled then
+		return nil
+	end
+
+	local Nodes = Hierarchy.Nodes
+	if #Nodes == 0 then
+		return nil
+	end
+
+	local Life : number = Lifetime or Debug.Config.DefaultLifetime
+	local DepthLimit : number = MaxDepth or 999
+	local LeafsOnly : boolean = ShowLeafsOnly or false
+
+	local Container : Folder = Instance.new("Folder")
+	Container.Name = "BVHDebug"
+	Container.Parent = GetContainer()
+
+	local Stack : { { Index : number, Depth : number } } = { { Index = 1, Depth = 0 } }
+
+	while #Stack > 0 do
+		local Entry = table.remove(Stack)
+		if not Entry then break end
+
+		local NodeIndex : number = Entry.Index
+		local Depth : number = Entry.Depth
+
+		if NodeIndex > #Nodes then continue end
+
+		local Node = Nodes[NodeIndex]
+		local IsLeaf : boolean = Node.PrimitiveCount > 0
+
+		if Depth <= DepthLimit then
+			local ShouldDraw : boolean = not LeafsOnly or IsLeaf
+
+			if ShouldDraw then
+				local Min : vector = Node.BoundingBoxMinimum
+				local Max : vector = Node.BoundingBoxMaximum
+				local Center : Vector3 = Vector3_new(
+					(Min.x + Max.x) * 0.5,
+					(Min.y + Max.y) * 0.5,
+					(Min.z + Max.z) * 0.5
+				)
+				local Size : Vector3 = Vector3_new(
+					Max.x - Min.x,
+					Max.y - Min.y,
+					Max.z - Min.z
+				)
+
+				local ColorIndex : number = (Depth % #DEPTH_COLORS) + 1
+				local NodeColor : Color3 = DEPTH_COLORS[ColorIndex]
+
+				local Part : Part = Instance.new("Part")
+				Part.Anchored = true
+				Part.CanCollide = false
+				Part.CanQuery = false
+				Part.CanTouch = false
+				Part.Transparency = 1
+				Part.Size = Vector3_new(1, 1, 1)
+				Part.Position = Center
+				Part.Parent = Container
+
+				local Adornment : BoxHandleAdornment = Instance.new("BoxHandleAdornment")
+				Adornment.Size = Size
+				Adornment.Color3 = NodeColor
+				Adornment.Transparency = if IsLeaf then 0.7 else 0.9
+				Adornment.AlwaysOnTop = false
+				Adornment.ZIndex = Depth
+				Adornment.Adornee = Part
+				Adornment.Parent = Part
+			end
+
+			if not IsLeaf then
+				local LeftChildIndex : number = NodeIndex + 1
+				local RightChildIndex : number = NodeIndex + Node.RightChildOffset
+
+				table.insert(Stack, { Index = RightChildIndex, Depth = Depth + 1 })
+				table.insert(Stack, { Index = LeftChildIndex, Depth = Depth + 1 })
+			end
+		end
+	end
+
+	table_insert(Debug.Adornees, Container)
+
+	if Life > 0 then
+		ScheduleDestroy(Container, Life)
+	end
+
+	return Container
+end
+
+function Debug.DrawSpatialHashGrid<DataType>(
+	Grid : SpatialHashGrid.SpatialHashGrid<DataType>,
+	Lifetime : number?
+) : Folder?
+	if not Debug.Config.Enabled then
+		return nil
+	end
+
+	local Life : number = Lifetime or Debug.Config.DefaultLifetime
+	local CellSize : number = Grid.CellSize
+	local Cells = Grid.Cells
+
+	local Container : Folder = Instance.new("Folder")
+	Container.Name = "SpatialHashGridDebug"
+	Container.Parent = GetContainer()
+
+	local CellCount : number = 0
+	for CellKey, CellEntries in Cells do
+		local Parts : { string } = string.split(CellKey, ",")
+		if #Parts ~= 3 then continue end
+
+		local CellX : number = tonumber(Parts[1]) or 0
+		local CellY : number = tonumber(Parts[2]) or 0
+		local CellZ : number = tonumber(Parts[3]) or 0
+
+		local MinX : number = CellX * CellSize
+		local MinY : number = CellY * CellSize
+		local MinZ : number = CellZ * CellSize
+
+		local Center : Vector3 = Vector3_new(
+			MinX + CellSize * 0.5,
+			MinY + CellSize * 0.5,
+			MinZ + CellSize * 0.5
+		)
+
+		local EntryCount : number = #CellEntries
+		local Intensity : number = math.min(EntryCount / 10, 1)
+		local CellColor : Color3 = Color3.fromRGB(
+			math.floor(50 + 205 * Intensity),
+			math.floor(255 * (1 - Intensity)),
+			50
+		)
+
+		local Part : Part = Instance.new("Part")
+		Part.Anchored = true
+		Part.CanCollide = false
+		Part.CanQuery = false
+		Part.CanTouch = false
+		Part.Transparency = 1
+		Part.Size = Vector3_new(1, 1, 1)
+		Part.Position = Center
+		Part.Parent = Container
+
+		local Adornment : BoxHandleAdornment = Instance.new("BoxHandleAdornment")
+		Adornment.Size = Vector3_new(CellSize, CellSize, CellSize)
+		Adornment.Color3 = CellColor
+		Adornment.Transparency = 0.85
+		Adornment.AlwaysOnTop = false
+		Adornment.ZIndex = 1
+		Adornment.Adornee = Part
+		Adornment.Parent = Part
+
+		CellCount += 1
 	end
 
 	table_insert(Debug.Adornees, Container)
