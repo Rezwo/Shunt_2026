@@ -1,24 +1,15 @@
 --!strict
 --!optimize 2
 --!native
---[[
-	Spatial Hash Grid Module
-	
-	A spatial hash grid for broad-phase collision detection.
-	Divides space into uniform cells and tracks which objects occupy each cell.
-	
-	Optimizations:
-	- Floor division (// CellSize) for fast cell coordinate computation
-	- Direct Axis-Aligned Bounding Box computation from vertices (manual min/max loop)
-	- Bounding sphere early-out before Separating Axis Theorem
-]]
 
 local Box = require(script.Parent.Box)
 local SeparatingAxisTheorem = require(script.Parent.SeparatingAxisTheorem)
 
---============================================================================
--- Type Definitions
---============================================================================
+local table_insert : <T>(t: {T}, v: T) -> () = table.insert
+local table_remove : <T>(t: {T}, i: number) -> T = table.remove
+local table_clear : <T>(t: {T}) -> () = table.clear
+
+local vector_magnitude : (vector) -> number = vector.magnitude
 
 type CellKey = string
 
@@ -41,10 +32,6 @@ export type SpatialHashGrid<DataType> = SpatialHashGridData<DataType> & {
 	GetCellCount : (self : SpatialHashGrid<DataType>) -> number,
 }
 
---============================================================================
--- Module Implementation
---============================================================================
-
 type SpatialHashGridImplementation = {
 	__index : SpatialHashGridImplementation,
 	New : <DataType>(CellSize : number) -> SpatialHashGrid<DataType>,
@@ -59,43 +46,81 @@ type SpatialHashGridImplementation = {
 local SpatialHashGrid : SpatialHashGridImplementation = {} :: SpatialHashGridImplementation
 SpatialHashGrid.__index = SpatialHashGrid
 
---[[
-	Compute the Axis-Aligned Bounding Box from box vertices.
-]]
 local function ComputeAxisAlignedBoundingBox(SourceBox : Box.Box) : (Vector3, Vector3)
 	local Vertices : { Vector3 } = SourceBox.Vertices
 	local FirstVertex : Vector3 = Vertices[1]
-	
+
 	local MinimumX : number = FirstVertex.X
 	local MinimumY : number = FirstVertex.Y
 	local MinimumZ : number = FirstVertex.Z
 	local MaximumX : number = FirstVertex.X
 	local MaximumY : number = FirstVertex.Y
 	local MaximumZ : number = FirstVertex.Z
-	
-	for Index = 2, 8 do
-		local Vertex : Vector3 = Vertices[Index]
-		if Vertex.X < MinimumX then MinimumX = Vertex.X end
-		if Vertex.Y < MinimumY then MinimumY = Vertex.Y end
-		if Vertex.Z < MinimumZ then MinimumZ = Vertex.Z end
-		if Vertex.X > MaximumX then MaximumX = Vertex.X end
-		if Vertex.Y > MaximumY then MaximumY = Vertex.Y end
-		if Vertex.Z > MaximumZ then MaximumZ = Vertex.Z end
-	end
-	
+
+	local V2 : Vector3 = Vertices[2]
+	local V3 : Vector3 = Vertices[3]
+	local V4 : Vector3 = Vertices[4]
+	local V5 : Vector3 = Vertices[5]
+	local V6 : Vector3 = Vertices[6]
+	local V7 : Vector3 = Vertices[7]
+	local V8 : Vector3 = Vertices[8]
+
+	if V2.X < MinimumX then MinimumX = V2.X end
+	if V2.Y < MinimumY then MinimumY = V2.Y end
+	if V2.Z < MinimumZ then MinimumZ = V2.Z end
+	if V2.X > MaximumX then MaximumX = V2.X end
+	if V2.Y > MaximumY then MaximumY = V2.Y end
+	if V2.Z > MaximumZ then MaximumZ = V2.Z end
+
+	if V3.X < MinimumX then MinimumX = V3.X end
+	if V3.Y < MinimumY then MinimumY = V3.Y end
+	if V3.Z < MinimumZ then MinimumZ = V3.Z end
+	if V3.X > MaximumX then MaximumX = V3.X end
+	if V3.Y > MaximumY then MaximumY = V3.Y end
+	if V3.Z > MaximumZ then MaximumZ = V3.Z end
+
+	if V4.X < MinimumX then MinimumX = V4.X end
+	if V4.Y < MinimumY then MinimumY = V4.Y end
+	if V4.Z < MinimumZ then MinimumZ = V4.Z end
+	if V4.X > MaximumX then MaximumX = V4.X end
+	if V4.Y > MaximumY then MaximumY = V4.Y end
+	if V4.Z > MaximumZ then MaximumZ = V4.Z end
+
+	if V5.X < MinimumX then MinimumX = V5.X end
+	if V5.Y < MinimumY then MinimumY = V5.Y end
+	if V5.Z < MinimumZ then MinimumZ = V5.Z end
+	if V5.X > MaximumX then MaximumX = V5.X end
+	if V5.Y > MaximumY then MaximumY = V5.Y end
+	if V5.Z > MaximumZ then MaximumZ = V5.Z end
+
+	if V6.X < MinimumX then MinimumX = V6.X end
+	if V6.Y < MinimumY then MinimumY = V6.Y end
+	if V6.Z < MinimumZ then MinimumZ = V6.Z end
+	if V6.X > MaximumX then MaximumX = V6.X end
+	if V6.Y > MaximumY then MaximumY = V6.Y end
+	if V6.Z > MaximumZ then MaximumZ = V6.Z end
+
+	if V7.X < MinimumX then MinimumX = V7.X end
+	if V7.Y < MinimumY then MinimumY = V7.Y end
+	if V7.Z < MinimumZ then MinimumZ = V7.Z end
+	if V7.X > MaximumX then MaximumX = V7.X end
+	if V7.Y > MaximumY then MaximumY = V7.Y end
+	if V7.Z > MaximumZ then MaximumZ = V7.Z end
+
+	if V8.X < MinimumX then MinimumX = V8.X end
+	if V8.Y < MinimumY then MinimumY = V8.Y end
+	if V8.Z < MinimumZ then MinimumZ = V8.Z end
+	if V8.X > MaximumX then MaximumX = V8.X end
+	if V8.Y > MaximumY then MaximumY = V8.Y end
+	if V8.Z > MaximumZ then MaximumZ = V8.Z end
+
 	return Vector3.new(MinimumX, MinimumY, MinimumZ), Vector3.new(MaximumX, MaximumY, MaximumZ)
 end
 
---[[
-	Generate a cell key from cell coordinates.
-]]
 local function GenerateCellKey(CellX : number, CellY : number, CellZ : number) : CellKey
 	return `{CellX},{CellY},{CellZ}`
 end
 
---[[
-	Create a new Spatial Hash Grid.
-]]
 function SpatialHashGrid.New<DataType>(CellSize : number) : SpatialHashGrid<DataType>
 	local self = setmetatable({}, SpatialHashGrid) :: any
 	self.CellSize = CellSize
@@ -103,71 +128,62 @@ function SpatialHashGrid.New<DataType>(CellSize : number) : SpatialHashGrid<Data
 	return self
 end
 
---[[
-	Insert a box into the grid.
-]]
 function SpatialHashGrid:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
 	local CellSize : number = self.CellSize
 	local Minimum : Vector3, Maximum : Vector3 = ComputeAxisAlignedBoundingBox(SourceBox)
-	
-	-- Compute cell range using floor division
+
 	local MinimumCellX : number = Minimum.X // CellSize
 	local MinimumCellY : number = Minimum.Y // CellSize
 	local MinimumCellZ : number = Minimum.Z // CellSize
 	local MaximumCellX : number = Maximum.X // CellSize
 	local MaximumCellY : number = Maximum.Y // CellSize
 	local MaximumCellZ : number = Maximum.Z // CellSize
-	
+
 	local Entry : CellEntry<DataType> = { Box = SourceBox, Data = Data }
-	
-	-- Insert into all overlapping cells
+
 	for CellX = MinimumCellX, MaximumCellX do
 		for CellY = MinimumCellY, MaximumCellY do
 			for CellZ = MinimumCellZ, MaximumCellZ do
 				local Key : CellKey = GenerateCellKey(CellX, CellY, CellZ)
 				local Cell : { CellEntry<DataType> }? = self.Cells[Key]
-				
+
 				if Cell == nil then
 					self.Cells[Key] = { Entry }
 				else
-					table.insert(Cell, Entry)
+					table_insert(Cell, Entry)
 				end
 			end
 		end
 	end
 end
 
---[[
-	Remove a box from the grid.
-]]
 function SpatialHashGrid:Remove<DataType>(SourceBox : Box.Box, Data : DataType) : boolean
 	local CellSize : number = self.CellSize
 	local Minimum : Vector3, Maximum : Vector3 = ComputeAxisAlignedBoundingBox(SourceBox)
-	
+
 	local MinimumCellX : number = Minimum.X // CellSize
 	local MinimumCellY : number = Minimum.Y // CellSize
 	local MinimumCellZ : number = Minimum.Z // CellSize
 	local MaximumCellX : number = Maximum.X // CellSize
 	local MaximumCellY : number = Maximum.Y // CellSize
 	local MaximumCellZ : number = Maximum.Z // CellSize
-	
+
 	local Removed : boolean = false
-	
+
 	for CellX = MinimumCellX, MaximumCellX do
 		for CellY = MinimumCellY, MaximumCellY do
 			for CellZ = MinimumCellZ, MaximumCellZ do
 				local Key : CellKey = GenerateCellKey(CellX, CellY, CellZ)
 				local Cell : { CellEntry<DataType> }? = self.Cells[Key]
-				
+
 				if Cell ~= nil then
 					for Index = #Cell, 1, -1 do
 						if Cell[Index].Data == Data then
-							table.remove(Cell, Index)
+							table_remove(Cell, Index)
 							Removed = true
 						end
 					end
-					
-					-- Clean up empty cells
+
 					if #Cell == 0 then
 						self.Cells[Key] = nil
 					end
@@ -175,87 +191,79 @@ function SpatialHashGrid:Remove<DataType>(SourceBox : Box.Box, Data : DataType) 
 			end
 		end
 	end
-	
+
 	return Removed
 end
 
---[[
-	Query for all objects that might collide with the given box (broad-phase only).
-]]
 function SpatialHashGrid:Query<DataType>(QueryBox : Box.Box) : { DataType }
 	local CellSize : number = self.CellSize
 	local Minimum : Vector3, Maximum : Vector3 = ComputeAxisAlignedBoundingBox(QueryBox)
-	
+
 	local MinimumCellX : number = Minimum.X // CellSize
 	local MinimumCellY : number = Minimum.Y // CellSize
 	local MinimumCellZ : number = Minimum.Z // CellSize
 	local MaximumCellX : number = Maximum.X // CellSize
 	local MaximumCellY : number = Maximum.Y // CellSize
 	local MaximumCellZ : number = Maximum.Z // CellSize
-	
+
 	local Results : { DataType } = {}
 	local Seen : { [DataType] : boolean } = {}
-	
+
 	for CellX = MinimumCellX, MaximumCellX do
 		for CellY = MinimumCellY, MaximumCellY do
 			for CellZ = MinimumCellZ, MaximumCellZ do
 				local Key : CellKey = GenerateCellKey(CellX, CellY, CellZ)
 				local Cell : { CellEntry<DataType> }? = self.Cells[Key]
-				
+
 				if Cell ~= nil then
 					for _, Entry : CellEntry<DataType> in Cell do
 						if not Seen[Entry.Data] then
 							Seen[Entry.Data] = true
-							table.insert(Results, Entry.Data)
+							table_insert(Results, Entry.Data)
 						end
 					end
 				end
 			end
 		end
 	end
-	
+
 	return Results
 end
 
---[[
-	Query for all objects that actually collide with the given box (includes Separating Axis Theorem test).
-]]
 function SpatialHashGrid:QueryExact<DataType>(QueryBox : Box.Box) : { DataType }
 	local CellSize : number = self.CellSize
 	local Minimum : Vector3, Maximum : Vector3 = ComputeAxisAlignedBoundingBox(QueryBox)
-	
+
 	local MinimumCellX : number = Minimum.X // CellSize
 	local MinimumCellY : number = Minimum.Y // CellSize
 	local MinimumCellZ : number = Minimum.Z // CellSize
 	local MaximumCellX : number = Maximum.X // CellSize
 	local MaximumCellY : number = Maximum.Y // CellSize
 	local MaximumCellZ : number = Maximum.Z // CellSize
-	
+
 	local Results : { DataType } = {}
 	local Seen : { [DataType] : boolean } = {}
-	
+
 	for CellX = MinimumCellX, MaximumCellX do
 		for CellY = MinimumCellY, MaximumCellY do
 			for CellZ = MinimumCellZ, MaximumCellZ do
 				local Key : CellKey = GenerateCellKey(CellX, CellY, CellZ)
 				local Cell : { CellEntry<DataType> }? = self.Cells[Key]
-				
+
 				if Cell ~= nil then
 					for _, Entry : CellEntry<DataType> in Cell do
 						local OtherBox : Box.Box = Entry.Box
-						
+
 						if not Seen[Entry.Data] then
 							Seen[Entry.Data] = true
-							
-							-- Bounding sphere early-out
-							local Distance : number = vector.magnitude(QueryBox.Position - OtherBox.Position)
+
+							local Distance : number = vector_magnitude(QueryBox.Position - OtherBox.Position)
 							if Distance <= QueryBox.BoundingRadius + OtherBox.BoundingRadius then
-								-- Full Separating Axis Theorem test
 								if SeparatingAxisTheorem.Test(
 									QueryBox.CoordinateFrame, QueryBox.Vertices, QueryBox.Axes,
 									OtherBox.CoordinateFrame, OtherBox.Vertices, OtherBox.Axes
 								) then
-									table.insert(Results, Entry.Data)
+									table_insert(Results, Entry.Data)
 								end
 							end
 						end
@@ -264,20 +272,14 @@ function SpatialHashGrid:QueryExact<DataType>(QueryBox : Box.Box) : { DataType }
 			end
 		end
 	end
-	
+
 	return Results
 end
 
---[[
-	Clear all entries from the grid.
-]]
 function SpatialHashGrid:Clear<DataType>()
-	table.clear(self.Cells)
+	table_clear(self.Cells)
 end
 
---[[
-	Get the number of occupied cells.
-]]
 function SpatialHashGrid:GetCellCount<DataType>() : number
 	local Count : number = 0
 	for _ in self.Cells do

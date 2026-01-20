@@ -1,39 +1,29 @@
 --!strict
 --!optimize 2
 --!native
---[[
-	Cylinder Module
 
-	Represents a Cylinder for collision detection.
-	A cylinder is defined by two endpoints forming a line segment (the axis),
-	a radius, and flat circular caps at both ends.
+local PointToWorldSpace : (CFrame, ...Vector3) -> ...Vector3 = CFrame.identity.PointToWorldSpace
 
-	Optimizations:
-	- Cached PointToWorldSpace function reference
-	- Uses vector.magnitude instead of .Magnitude property access
-	- Pre-computed bounding radius for early-out tests
-	- Squared distance comparisons to avoid sqrt where possible
-]]
+local Vector3_new : (number, number, number) -> Vector3 = Vector3.new
+local Vector3_xAxis : Vector3 = Vector3.xAxis
+local Vector3_yAxis : Vector3 = Vector3.yAxis
+local Vector3_zAxis : Vector3 = Vector3.zAxis
 
--- Cached function reference (avoids method lookup overhead)
-local PointToWorldSpace : (CFrame, Vector3) -> Vector3 = CFrame.identity.PointToWorldSpace
+local sqrt : (number) -> number = math.sqrt
+local min : (...number) -> number = math.min
 
---============================================================================
--- Type Definitions
---============================================================================
+local vector_magnitude : (vector) -> number = vector.magnitude
+local vector_create : (number, number, number) -> vector = vector.create
 
 export type CylinderData = {
-	-- Core properties
 	CoordinateFrame : CFrame,
-	Height : number,        -- Total height (distance between cap centers)
+	Height : number,
 	Radius : number,
-
-	-- Derived properties (pre-computed for performance)
-	Position : Vector3,     -- Center position
-	PointA : Vector3,       -- Bottom cap center
-	PointB : Vector3,       -- Top cap center
-	AxisDirection : Vector3,-- Unit vector along axis (from A to B)
-	BoundingRadius : number,-- For early-out tests
+	Position : Vector3,
+	PointA : Vector3,
+	PointB : Vector3,
+	AxisDirection : Vector3,
+	BoundingRadius : number,
 }
 
 export type Cylinder = CylinderData & {
@@ -41,10 +31,6 @@ export type Cylinder = CylinderData & {
 	UpdateCoordinateFrame : (self : Cylinder, CoordinateFrame : CFrame) -> (),
 	Clone : (self : Cylinder) -> Cylinder,
 }
-
---============================================================================
--- Module Implementation
---============================================================================
 
 type CylinderImplementation = {
 	__index : CylinderImplementation,
@@ -60,30 +46,17 @@ type CylinderImplementation = {
 local Cylinder : CylinderImplementation = {} :: CylinderImplementation
 Cylinder.__index = Cylinder
 
---[[
-	Compute endpoints and axis direction for a cylinder.
-	The cylinder axis extends along the Y-axis of the CFrame.
-
-	Returns:
-	- PointA: Bottom cap center
-	- PointB: Top cap center
-	- AxisDirection: Unit vector along axis
-]]
 function Cylinder.GetCylinderData(CoordinateFrame : CFrame, Height : number) : (Vector3, Vector3, Vector3)
 	local HalfHeight : number = Height * 0.5
-	local AxisOffset : Vector3 = Vector3.new(0, HalfHeight, 0)
+	local BottomOffset : Vector3 = Vector3_new(0, -HalfHeight, 0)
+	local TopOffset : Vector3 = Vector3_new(0, HalfHeight, 0)
 
-	local PointA : Vector3 = PointToWorldSpace(CoordinateFrame, -AxisOffset)
-	local PointB : Vector3 = PointToWorldSpace(CoordinateFrame, AxisOffset)
+	local PointA : Vector3, PointB : Vector3 = PointToWorldSpace(CoordinateFrame, BottomOffset, TopOffset)
 	local AxisDirection : Vector3 = CoordinateFrame.YVector
 
 	return PointA, PointB, AxisDirection
 end
 
---[[
-	Create a new Cylinder from a CFrame, Height, and Radius.
-	The cylinder axis extends along the Y-axis of the CFrame.
-]]
 function Cylinder.New(CoordinateFrame : CFrame, Height : number, Radius : number) : Cylinder
 	local PointA : Vector3, PointB : Vector3, AxisDirection : Vector3 = Cylinder.GetCylinderData(CoordinateFrame, Height)
 
@@ -95,36 +68,38 @@ function Cylinder.New(CoordinateFrame : CFrame, Height : number, Radius : number
 	self.PointA = PointA
 	self.PointB = PointB
 	self.AxisDirection = AxisDirection
-	-- Bounding radius: diagonal from center to corner of bounding cylinder
-	self.BoundingRadius = math.sqrt((Height * 0.5) ^ 2 + Radius ^ 2)
+	local HalfHeight : number = Height * 0.5
+	self.BoundingRadius = sqrt(HalfHeight * HalfHeight + Radius * Radius)
 
 	return self
 end
 
---[[
-	Create a Cylinder from two endpoints and a radius.
-]]
 function Cylinder.FromPoints(PointA : Vector3, PointB : Vector3, Radius : number) : Cylinder
 	local Center : Vector3 = (PointA + PointB) * 0.5
 	local Axis : Vector3 = PointB - PointA
-	local Height : number = Axis.Magnitude
+	local AxisVec : vector = vector_create(Axis.X, Axis.Y, Axis.Z)
+	local Height : number = vector_magnitude(AxisVec)
 
-	-- Build CFrame from center and axis direction
 	local CoordinateFrame : CFrame
 	local AxisDirection : Vector3
 	if Height > 1e-6 then
-		AxisDirection = Axis.Unit
-		-- Create CFrame with Y-axis along the cylinder axis
-		local Right : Vector3 = AxisDirection:Cross(Vector3.xAxis)
-		if Right.Magnitude < 1e-6 then
-			Right = AxisDirection:Cross(Vector3.zAxis)
+		AxisDirection = Axis * (1 / Height)
+		local Right : Vector3 = AxisDirection:Cross(Vector3_xAxis)
+		local RightVec : vector = vector_create(Right.X, Right.Y, Right.Z)
+		local RightMag : number = vector_magnitude(RightVec)
+		if RightMag < 1e-6 then
+			Right = AxisDirection:Cross(Vector3_zAxis)
+			RightVec = vector_create(Right.X, Right.Y, Right.Z)
+			RightMag = vector_magnitude(RightVec)
 		end
-		Right = Right.Unit
-		local Forward : Vector3 = Right:Cross(AxisDirection).Unit
+		Right = Right * (1 / RightMag)
+		local Forward : Vector3 = Right:Cross(AxisDirection)
+		local ForwardVec : vector = vector_create(Forward.X, Forward.Y, Forward.Z)
+		Forward = Forward * (1 / vector_magnitude(ForwardVec))
 		CoordinateFrame = CFrame.fromMatrix(Center, Right, AxisDirection, -Forward)
 	else
 		CoordinateFrame = CFrame.new(Center)
-		AxisDirection = Vector3.yAxis
+		AxisDirection = Vector3_yAxis
 	end
 
 	local self = setmetatable({}, Cylinder) :: any
@@ -135,26 +110,20 @@ function Cylinder.FromPoints(PointA : Vector3, PointB : Vector3, Radius : number
 	self.PointA = PointA
 	self.PointB = PointB
 	self.AxisDirection = AxisDirection
-	self.BoundingRadius = math.sqrt((Height * 0.5) ^ 2 + Radius ^ 2)
+	local HalfHeight : number = Height * 0.5
+	self.BoundingRadius = sqrt(HalfHeight * HalfHeight + Radius * Radius)
 
 	return self
 end
 
---[[
-	Create a Cylinder from a BasePart (assumes CylinderMesh or similar).
-	Uses Y-axis as the cylinder axis.
-]]
 function Cylinder.FromPart(Part : BasePart) : Cylinder
 	local Size : Vector3 = Part.Size
-	local Radius : number = math.min(Size.X, Size.Z) * 0.5
+	local Radius : number = min(Size.X, Size.Z) * 0.5
 	local Height : number = Size.Y
 
 	return Cylinder.New(Part.CFrame, Height, Radius)
 end
 
---[[
-	Update the cylinder with a new CFrame and optionally new dimensions.
-]]
 function Cylinder:Update(CoordinateFrame : CFrame, Height : number?, Radius : number?)
 	local NewHeight : number = Height or self.Height
 	local NewRadius : number = Radius or self.Radius
@@ -167,12 +136,10 @@ function Cylinder:Update(CoordinateFrame : CFrame, Height : number?, Radius : nu
 	self.PointA = PointA
 	self.PointB = PointB
 	self.AxisDirection = AxisDirection
-	self.BoundingRadius = math.sqrt((NewHeight * 0.5) ^ 2 + NewRadius ^ 2)
+	local HalfHeight : number = NewHeight * 0.5
+	self.BoundingRadius = sqrt(HalfHeight * HalfHeight + NewRadius * NewRadius)
 end
 
---[[
-	Update only the CFrame (faster if dimensions haven't changed).
-]]
 function Cylinder:UpdateCoordinateFrame(CoordinateFrame : CFrame)
 	local PointA : Vector3, PointB : Vector3, AxisDirection : Vector3 = Cylinder.GetCylinderData(CoordinateFrame, self.Height)
 
@@ -183,9 +150,6 @@ function Cylinder:UpdateCoordinateFrame(CoordinateFrame : CFrame)
 	self.AxisDirection = AxisDirection
 end
 
---[[
-	Clone the cylinder.
-]]
 function Cylinder:Clone() : Cylinder
 	return Cylinder.New(self.CoordinateFrame, self.Height, self.Radius)
 end
