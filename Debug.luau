@@ -1,8 +1,6 @@
 --!strict
 --!optimize 2
 
-local CoreGui = game:GetService("CoreGui")
-
 local Box = require(script.Parent.Box)
 local Capsule = require(script.Parent.Capsule)
 local Cylinder = require(script.Parent.Cylinder)
@@ -94,18 +92,7 @@ local function GetContainer() : Folder
 
 	local Container : Folder = Instance.new("Folder")
 	Container.Name = "ShuntDebug"
-
-	local Parent : Instance? = Debug.Config.Parent
-	if Parent then
-		Container.Parent = Parent
-	else
-		local Success : boolean = pcall(function()
-			Container.Parent = CoreGui
-		end)
-		if not Success then
-			Container.Parent = workspace
-		end
-	end
+	Container.Parent = Debug.Config.Parent or workspace
 
 	Debug.Container = Container
 	return Container
