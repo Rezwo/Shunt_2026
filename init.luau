@@ -9,6 +9,7 @@ local Cylinder = require(script.Cylinder)
 local GeometryUtilities = require(script.GeometryUtilities)
 local SpatialHashGrid = require(script.SpatialHashGrid)
 local BoundingVolumeHierarchy = require(script.BoundingVolumeHierarchy)
+local Debug = require(script.Debug)
 
 local sqrt : (number) -> number = math.sqrt
 local abs : (number) -> number = math.abs
@@ -63,6 +64,7 @@ Collision.GeometryUtilities = GeometryUtilities
 Collision.SpatialHashGrid = SpatialHashGrid
 Collision.SeparatingAxisTheorem = SeparatingAxisTheorem
 Collision.BoundingVolumeHierarchy = BoundingVolumeHierarchy
+Collision.Debug = Debug
 
 function Collision.TestBoxAgainstBox(BoxA : Box, BoxB : Box) : boolean
 	local Distance : number = vector_magnitude(BoxA.Position - BoxB.Position)
