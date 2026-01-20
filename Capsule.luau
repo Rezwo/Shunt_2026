@@ -1,38 +1,27 @@
 --!strict
 --!optimize 2
 --!native
---[[
-	Capsule Module
 
-	Represents a Capsule (pill/swept sphere) for collision detection.
-	A capsule is defined by two endpoints forming a line segment and a radius.
+local PointToWorldSpace : (CFrame, ...Vector3) -> ...Vector3 = CFrame.identity.PointToWorldSpace
 
-	Optimizations:
-	- Cached PointToWorldSpace function reference
-	- Uses vector.magnitude instead of .Magnitude property access
-	- Pre-computed bounding radius for early-out tests
-	- Squared distance comparisons to avoid sqrt where possible
-]]
+local Vector3_new : (number, number, number) -> Vector3 = Vector3.new
+local Vector3_xAxis : Vector3 = Vector3.xAxis
 
--- Cached function reference (avoids method lookup overhead)
-local PointToWorldSpace : (CFrame, Vector3) -> Vector3 = CFrame.identity.PointToWorldSpace
-local VectorToWorldSpace : (CFrame, Vector3) -> Vector3 = CFrame.identity.VectorToWorldSpace
+local sqrt : (number) -> number = math.sqrt
+local max : (...number) -> number = math.max
+local min : (...number) -> number = math.min
 
---============================================================================
--- Type Definitions
---============================================================================
+local vector_magnitude : (vector) -> number = vector.magnitude
+local vector_create : (number, number, number) -> vector = vector.create
 
 export type CapsuleData = {
-	-- Core properties
 	CoordinateFrame : CFrame,
-	Height : number,        -- Total height (end-to-end, not including radius caps)
+	Height : number,
 	Radius : number,
-
-	-- Derived properties (pre-computed for performance)
-	Position : Vector3,     -- Center position
-	PointA : Vector3,       -- Bottom endpoint of axis
-	PointB : Vector3,       -- Top endpoint of axis
-	BoundingRadius : number,-- For early-out tests
+	Position : Vector3,
+	PointA : Vector3,
+	PointB : Vector3,
+	BoundingRadius : number,
 }
 
 export type Capsule = CapsuleData & {
@@ -41,16 +30,12 @@ export type Capsule = CapsuleData & {
 	Clone : (self : Capsule) -> Capsule,
 }
 
---============================================================================
--- Module Implementation
---============================================================================
-
 type CapsuleImplementation = {
 	__index : CapsuleImplementation,
 	New : (CoordinateFrame : CFrame, Height : number, Radius : number) -> Capsule,
 	FromPoints : (PointA : Vector3, PointB : Vector3, Radius : number) -> Capsule,
 	FromPart : (Part : BasePart) -> Capsule,
-	GetCapsuleData : (CoordinateFrame : CFrame, Height : number, Radius : number) -> (Vector3, Vector3),
+	GetCapsuleData : (CoordinateFrame : CFrame, Height : number) -> (Vector3, Vector3),
 	Update : (self : Capsule, CoordinateFrame : CFrame, Height : number?, Radius : number?) -> (),
 	UpdateCoordinateFrame : (self : Capsule, CoordinateFrame : CFrame) -> (),
 	Clone : (self : Capsule) -> Capsule,
@@ -59,30 +44,18 @@ type CapsuleImplementation = {
 local Capsule : CapsuleImplementation = {} :: CapsuleImplementation
 Capsule.__index = Capsule
 
---[[
-	Compute endpoints for a capsule.
-	The capsule axis extends along the Y-axis of the CFrame.
-
-	Returns:
-	- PointA: Bottom endpoint
-	- PointB: Top endpoint
-]]
-function Capsule.GetCapsuleData(CoordinateFrame : CFrame, Height : number, Radius : number) : (Vector3, Vector3)
+function Capsule.GetCapsuleData(CoordinateFrame : CFrame, Height : number) : (Vector3, Vector3)
 	local HalfHeight : number = Height * 0.5
-	local AxisOffset : Vector3 = Vector3.new(0, HalfHeight, 0)
+	local BottomOffset : Vector3 = Vector3_new(0, -HalfHeight, 0)
+	local TopOffset : Vector3 = Vector3_new(0, HalfHeight, 0)
 
-	local PointA : Vector3 = PointToWorldSpace(CoordinateFrame, -AxisOffset)
-	local PointB : Vector3 = PointToWorldSpace(CoordinateFrame, AxisOffset)
+	local PointA : Vector3, PointB : Vector3 = PointToWorldSpace(CoordinateFrame, BottomOffset, TopOffset)
 
 	return PointA, PointB
 end
 
---[[
-	Create a new Capsule from a CFrame, Height, and Radius.
-	The capsule axis extends along the Y-axis of the CFrame.
-]]
 function Capsule.New(CoordinateFrame : CFrame, Height : number, Radius : number) : Capsule
-	local PointA : Vector3, PointB : Vector3 = Capsule.GetCapsuleData(CoordinateFrame, Height, Radius)
+	local PointA : Vector3, PointB : Vector3 = Capsule.GetCapsuleData(CoordinateFrame, Height)
 
 	local self = setmetatable({}, Capsule) :: any
 	self.CoordinateFrame = CoordinateFrame
@@ -91,27 +64,29 @@ function Capsule.New(CoordinateFrame : CFrame, Height : number, Radius : number)
 	self.Position = CoordinateFrame.Position
 	self.PointA = PointA
 	self.PointB = PointB
-	-- Bounding radius: half-height + radius (for the spherical caps)
 	self.BoundingRadius = Height * 0.5 + Radius
 
 	return self
 end
 
---[[
-	Create a Capsule from two endpoints and a radius.
-]]
 function Capsule.FromPoints(PointA : Vector3, PointB : Vector3, Radius : number) : Capsule
 	local Center : Vector3 = (PointA + PointB) * 0.5
 	local Axis : Vector3 = PointB - PointA
-	local Height : number = Axis.Magnitude
+	local AxisVec : vector = vector_create(Axis.X, Axis.Y, Axis.Z)
+	local Height : number = vector_magnitude(AxisVec)
 
-	-- Build CFrame from center and axis direction
 	local CoordinateFrame : CFrame
 	if Height > 1e-6 then
-		local UpVector : Vector3 = Axis.Unit
-		-- Create CFrame with Y-axis along the capsule axis
-		CoordinateFrame = CFrame.lookAlong(Center, UpVector:Cross(Vector3.xAxis).Unit, UpVector)
-		if CoordinateFrame ~= CoordinateFrame then -- NaN check
+		local UpVector : Vector3 = Axis * (1 / Height)
+		local CrossResult : Vector3 = UpVector:Cross(Vector3_xAxis)
+		local CrossVec : vector = vector_create(CrossResult.X, CrossResult.Y, CrossResult.Z)
+		local CrossMag : number = vector_magnitude(CrossVec)
+		if CrossMag > 1e-6 then
+			CoordinateFrame = CFrame.lookAlong(Center, CrossResult * (1 / CrossMag), UpVector)
+		else
+			CoordinateFrame = CFrame.new(Center)
+		end
+		if CoordinateFrame ~= CoordinateFrame then
 			CoordinateFrame = CFrame.new(Center)
 		end
 	else
@@ -130,25 +105,18 @@ function Capsule.FromPoints(PointA : Vector3, PointB : Vector3, Radius : number)
 	return self
 end
 
---[[
-	Create a Capsule from a BasePart.
-	Uses Y-axis as the capsule axis, with radius = min(X, Z) / 2.
-]]
 function Capsule.FromPart(Part : BasePart) : Capsule
 	local Size : Vector3 = Part.Size
-	local Radius : number = math.min(Size.X, Size.Z) * 0.5
-	local Height : number = math.max(0, Size.Y - Radius * 2)
+	local Radius : number = min(Size.X, Size.Z) * 0.5
+	local Height : number = max(0, Size.Y - Radius * 2)
 
 	return Capsule.New(Part.CFrame, Height, Radius)
 end
 
---[[
-	Update the capsule with a new CFrame and optionally new dimensions.
-]]
 function Capsule:Update(CoordinateFrame : CFrame, Height : number?, Radius : number?)
 	local NewHeight : number = Height or self.Height
 	local NewRadius : number = Radius or self.Radius
-	local PointA : Vector3, PointB : Vector3 = Capsule.GetCapsuleData(CoordinateFrame, NewHeight, NewRadius)
+	local PointA : Vector3, PointB : Vector3 = Capsule.GetCapsuleData(CoordinateFrame, NewHeight)
 
 	self.CoordinateFrame = CoordinateFrame
 	self.Height = NewHeight
@@ -159,11 +127,8 @@ function Capsule:Update(CoordinateFrame : CFrame, Height : number?, Radius : num
 	self.BoundingRadius = NewHeight * 0.5 + NewRadius
 end
 
---[[
-	Update only the CFrame (faster if dimensions haven't changed).
-]]
 function Capsule:UpdateCoordinateFrame(CoordinateFrame : CFrame)
-	local PointA : Vector3, PointB : Vector3 = Capsule.GetCapsuleData(CoordinateFrame, self.Height, self.Radius)
+	local PointA : Vector3, PointB : Vector3 = Capsule.GetCapsuleData(CoordinateFrame, self.Height)
 
 	self.CoordinateFrame = CoordinateFrame
 	self.Position = CoordinateFrame.Position
@@ -171,9 +136,6 @@ function Capsule:UpdateCoordinateFrame(CoordinateFrame : CFrame)
 	self.PointB = PointB
 end
 
---[[
-	Clone the capsule.
-]]
 function Capsule:Clone() : Capsule
 	return Capsule.New(self.CoordinateFrame, self.Height, self.Radius)
 end
