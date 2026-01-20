@@ -251,15 +251,6 @@ function Debug.DrawCapsuleFromPoints(PointA : Vector3, PointB : Vector3, Radius 
 	local Height : number = Axis.Magnitude
 	if Height > 1e-6 then
 		local Center : Vector3 = (PointA + PointB) * 0.5
-		local UpVector : Vector3 = Axis.Unit
-
-		local RightVector : Vector3
-		if math.abs(UpVector:Dot(Vector3.xAxis)) < 0.9 then
-			RightVector = UpVector:Cross(Vector3.xAxis).Unit
-		else
-			RightVector = UpVector:Cross(Vector3.zAxis).Unit
-		end
-		local LookVector : Vector3 = RightVector:Cross(UpVector)
 
 		local PartC : Part = Instance.new("Part")
 		PartC.Anchored = true
@@ -268,7 +259,7 @@ function Debug.DrawCapsuleFromPoints(PointA : Vector3, PointB : Vector3, Radius 
 		PartC.CanTouch = false
 		PartC.Transparency = 1
 		PartC.Size = Vector3_new(1, 1, 1)
-		PartC.CFrame = CFrame.fromMatrix(Center, RightVector, UpVector, -LookVector)
+		PartC.CFrame = CFrame.new(Center, PointB) * CFrame.Angles(-math.pi * 0.5, 0, 0)
 		PartC.Parent = Container
 
 		local CylinderAdornment : CylinderHandleAdornment = Instance.new("CylinderHandleAdornment")
