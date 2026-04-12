@@ -5,7 +5,7 @@
 local table_create = table.create
 
 export type PriorityQueue<T> = {
-	Heap : {T?},
+	Heap : {any},
 	Comparator : (T, T) -> boolean,
 	Count : number,
 	Insert : (self : PriorityQueue<T>, Value : T) -> (),
@@ -30,11 +30,11 @@ type PriorityQueueImplementation = {
 local PriorityQueue : PriorityQueueImplementation = {} :: PriorityQueueImplementation
 PriorityQueue.__index = PriorityQueue
 
-local function SiftUp<T>(Heap : {T?}, Count : number, Comparator : (T, T) -> boolean)
+local function SiftUp(Heap : {any}, Count : number, Comparator : (any, any) -> boolean)
 	local Index : number = Count
 	while Index > 1 do
 		local Parent : number = Index // 2
-		if Comparator(Heap[Index] :: T, Heap[Parent] :: T) then
+		if Comparator(Heap[Index], Heap[Parent]) then
 			Heap[Index], Heap[Parent] = Heap[Parent], Heap[Index]
 			Index = Parent
 		else
@@ -43,17 +43,17 @@ local function SiftUp<T>(Heap : {T?}, Count : number, Comparator : (T, T) -> boo
 	end
 end
 
-local function SiftDown<T>(Heap : {T?}, Count : number, Comparator : (T, T) -> boolean)
+local function SiftDown(Heap : {any}, Count : number, Comparator : (any, any) -> boolean)
 	local Index : number = 1
 	while true do
 		local Left : number = Index * 2
 		local Right : number = Left + 1
 		local Smallest : number = Index
 
-		if Left <= Count and Comparator(Heap[Left] :: T, Heap[Smallest] :: T) then
+		if Left <= Count and Comparator(Heap[Left], Heap[Smallest]) then
 			Smallest = Left
 		end
-		if Right <= Count and Comparator(Heap[Right] :: T, Heap[Smallest] :: T) then
+		if Right <= Count and Comparator(Heap[Right], Heap[Smallest]) then
 			Smallest = Right
 		end
 
