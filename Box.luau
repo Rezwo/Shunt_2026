@@ -2,7 +2,7 @@
 --!optimize 2
 --!native
 
-local PointToWorldSpace : (CFrame, ...Vector3) -> ...Vector3 = CFrame.identity.PointToWorldSpace
+local PointToWorldSpace : (CFrame, ...Vector3) -> ...Vector3 = (CFrame.identity.PointToWorldSpace :: any)
 
 local vector_magnitude : (vector) -> number = vector.magnitude
 local vector_create : (number, number, number) -> vector = vector.create
@@ -25,13 +25,15 @@ export type Axis = {
 	Normal : Vector3,
 }
 
+-- Readonly view of a Box: exposes data fields without mutation methods.
+-- Obtain via Box:Freeze(). Fields are structurally identical to BoxData.
 export type ReadonlyBox = {
-	+CoordinateFrame : CFrame,
-	+Size : Vector3,
-	+Position : Vector3,
-	+BoundingRadius : number,
-	+Vertices : {Vector3},
-	+Axes : {Axis},
+	CoordinateFrame : CFrame,
+	Size : Vector3,
+	Position : Vector3,
+	BoundingRadius : number,
+	Vertices : {Vector3},
+	Axes : {Axis},
 }
 
 export type BoxData = {
@@ -134,7 +136,8 @@ function Box:Clone() : Box
 end
 
 function Box:Freeze() : ReadonlyBox
-	return self :: any :: ReadonlyBox
+	local Snapshot : ReadonlyBox = self :: any
+	return Snapshot
 end
 
 return Box

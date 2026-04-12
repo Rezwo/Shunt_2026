@@ -2,7 +2,7 @@
 --!optimize 2
 --!native
 
-local PointToWorldSpace : (CFrame, ...Vector3) -> ...Vector3 = CFrame.identity.PointToWorldSpace
+local PointToWorldSpace : (CFrame, ...Vector3) -> ...Vector3 = (CFrame.identity.PointToWorldSpace :: any)
 
 local Vector3_new : (number, number, number) -> Vector3 = Vector3.new
 local Vector3_xAxis : Vector3 = Vector3.xAxis
@@ -14,14 +14,16 @@ local min : (...number) -> number = math.min
 local vector_magnitude : (vector) -> number = vector.magnitude
 local vector_create : (number, number, number) -> vector = vector.create
 
+-- Readonly view of a Capsule: exposes data fields without mutation methods.
+-- Obtain via Capsule:Freeze().
 export type ReadonlyCapsule = {
-	+CoordinateFrame : CFrame,
-	+Height : number,
-	+Radius : number,
-	+Position : Vector3,
-	+PointA : Vector3,
-	+PointB : Vector3,
-	+BoundingRadius : number,
+	CoordinateFrame : CFrame,
+	Height : number,
+	Radius : number,
+	Position : Vector3,
+	PointA : Vector3,
+	PointB : Vector3,
+	BoundingRadius : number,
 }
 
 export type CapsuleData = {
@@ -153,7 +155,8 @@ function Capsule:Clone() : Capsule
 end
 
 function Capsule:Freeze() : ReadonlyCapsule
-	return self :: any :: ReadonlyCapsule
+	local Snapshot : ReadonlyCapsule = self :: any
+	return Snapshot
 end
 
 return Capsule

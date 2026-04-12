@@ -36,8 +36,8 @@ local vector_create : (number, number, number) -> vector = vector.create
 local vector_min : (vector, vector) -> vector = vector.min
 local vector_max : (vector, vector) -> vector = vector.max
 
-local PointToObjectSpace : (CFrame, ...Vector3) -> ...Vector3 = CFrame.identity.PointToObjectSpace
-local VectorToObjectSpace : (CFrame, ...Vector3) -> ...Vector3 = CFrame.identity.VectorToObjectSpace
+local PointToObjectSpace : (CFrame, ...Vector3) -> ...Vector3 = (CFrame.identity.PointToObjectSpace :: any)
+local VectorToObjectSpace : (CFrame, ...Vector3) -> ...Vector3 = (CFrame.identity.VectorToObjectSpace :: any)
 
 local Vector3_zero : Vector3 = Vector3.zero
 local Vector3_xAxis : Vector3 = Vector3.xAxis
