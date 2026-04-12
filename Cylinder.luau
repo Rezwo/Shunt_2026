@@ -2,7 +2,7 @@
 --!optimize 2
 --!native
 
-local PointToWorldSpace : (CFrame, ...Vector3) -> ...Vector3 = CFrame.identity.PointToWorldSpace
+local PointToWorldSpace : (CFrame, ...Vector3) -> ...Vector3 = (CFrame.identity.PointToWorldSpace :: any)
 
 local Vector3_new : (number, number, number) -> Vector3 = Vector3.new
 local Vector3_xAxis : Vector3 = Vector3.xAxis
@@ -15,15 +15,17 @@ local min : (...number) -> number = math.min
 local vector_magnitude : (vector) -> number = vector.magnitude
 local vector_create : (number, number, number) -> vector = vector.create
 
+-- Readonly view of a Cylinder: exposes data fields without mutation methods.
+-- Obtain via Cylinder:Freeze().
 export type ReadonlyCylinder = {
-	+CoordinateFrame : CFrame,
-	+Height : number,
-	+Radius : number,
-	+Position : Vector3,
-	+PointA : Vector3,
-	+PointB : Vector3,
-	+AxisDirection : Vector3,
-	+BoundingRadius : number,
+	CoordinateFrame : CFrame,
+	Height : number,
+	Radius : number,
+	Position : Vector3,
+	PointA : Vector3,
+	PointB : Vector3,
+	AxisDirection : Vector3,
+	BoundingRadius : number,
 }
 
 export type CylinderData = {
@@ -168,7 +170,8 @@ function Cylinder:Clone() : Cylinder
 end
 
 function Cylinder:Freeze() : ReadonlyCylinder
-	return self :: any :: ReadonlyCylinder
+	local Snapshot : ReadonlyCylinder = self :: any
+	return Snapshot
 end
 
 return Cylinder

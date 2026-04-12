@@ -4,11 +4,13 @@
 
 local min : (...number) -> number = math.min
 
+-- Readonly view of a Sphere: exposes data fields without mutation methods.
+-- Obtain via Sphere:Freeze().
 export type ReadonlySphere = {
-	+CoordinateFrame : CFrame,
-	+Radius : number,
-	+Position : Vector3,
-	+BoundingRadius : number,
+	CoordinateFrame : CFrame,
+	Radius : number,
+	Position : Vector3,
+	BoundingRadius : number,
 }
 
 export type SphereData = {
@@ -76,7 +78,8 @@ function Sphere:Clone() : Sphere
 end
 
 function Sphere:Freeze() : ReadonlySphere
-	return self :: any :: ReadonlySphere
+	local Snapshot : ReadonlySphere = self :: any
+	return Snapshot
 end
 
 return Sphere

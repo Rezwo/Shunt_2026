@@ -6,10 +6,9 @@ local Box = require(script.Parent.Box)
 local SeparatingAxisTheorem = require(script.Parent.SeparatingAxisTheorem)
 
 local table_insert : <T>(t: {T}, v: T) -> () = table.insert
-local table_remove : <T>(t: {T}, i: number) -> T = table.remove
+local table_remove = table.remove
 local table_clear : <T>(t: {T}) -> () = table.clear
 
-local vector_magnitude : (vector) -> number = vector.magnitude
 
 -- Integer cell key packing. Each axis gets 14 bits of signed range after bias,
 -- supporting cell coordinates from -(CellOffset) to +(CellOffset - 1).
@@ -265,8 +264,10 @@ function SpatialHashGrid:QueryExact<DataType>(QueryBox : Box.Box) : { DataType }
 						if not Seen[Entry.Data] then
 							Seen[Entry.Data] = true
 
-							local Distance : number = vector_magnitude(QueryBox.Position - OtherBox.Position)
-							if Distance <= QueryBox.BoundingRadius + OtherBox.BoundingRadius then
+							local Offset : Vector3 = QueryBox.Position - OtherBox.Position
+							local DistanceSquared : number = Offset.X * Offset.X + Offset.Y * Offset.Y + Offset.Z * Offset.Z
+							local CombinedRadius : number = QueryBox.BoundingRadius + OtherBox.BoundingRadius
+							if DistanceSquared <= CombinedRadius * CombinedRadius then
 								if SeparatingAxisTheorem.Test(
 									QueryBox.CoordinateFrame, QueryBox.Vertices, QueryBox.Axes,
 									OtherBox.CoordinateFrame, OtherBox.Vertices, OtherBox.Axes
