@@ -6,11 +6,8 @@ local sqrt : (number) -> number = math.sqrt
 local abs : (number) -> number = math.abs
 local huge : number = math.huge
 
-local dot : (vector, vector) -> number = vector.dot
-local cross : (vector, vector) -> vector = vector.cross
-local create : (number, number, number) -> vector = vector.create
-
-local Vector3_new : (number, number, number) -> Vector3 = Vector3.new
+local dot : (Vector3, Vector3) -> number = vector.dot :: any
+local cross : (Vector3, Vector3) -> Vector3 = vector.cross :: any
 
 type Vertices = { Vector3 }
 
@@ -79,7 +76,7 @@ function SeparatingAxisTheorem.Test(
 
 	for _, AxisA : Axis in AxesA do
 		for _, AxisB : Axis in AxesB do
-			local CrossAxis : vector = cross(AxisA.Normal, AxisB.Normal)
+			local CrossAxis : Vector3 = cross(AxisA.Normal, AxisB.Normal)
 
 			local AxisMagnitudeSquared : number = dot(CrossAxis, CrossAxis)
 			if AxisMagnitudeSquared < EPSILON then
@@ -187,7 +184,7 @@ function SeparatingAxisTheorem.TestWithPenetration(
 
 	for _, AxisA : Axis in AxesA do
 		for _, AxisB : Axis in AxesB do
-			local CrossAxis : vector = cross(AxisA.Normal, AxisB.Normal)
+			local CrossAxis : Vector3 = cross(AxisA.Normal, AxisB.Normal)
 			local AxisMagnitudeSquared : number = dot(CrossAxis, CrossAxis)
 
 			if AxisMagnitudeSquared < EPSILON then
@@ -195,7 +192,7 @@ function SeparatingAxisTheorem.TestWithPenetration(
 			end
 
 			local AxisMagnitude : number = sqrt(AxisMagnitudeSquared)
-			local NormalizedAxis : vector = CrossAxis / AxisMagnitude
+			local NormalizedAxis : Vector3 = CrossAxis / AxisMagnitude
 
 			local MinimumA : number = huge
 			local MaximumA : number = -huge
@@ -224,8 +221,7 @@ function SeparatingAxisTheorem.TestWithPenetration(
 			local Penetration : number = if PenetrationRight < PenetrationLeft then PenetrationRight else PenetrationLeft
 			if Penetration < MinimumPenetration then
 				MinimumPenetration = Penetration
-				local NormalizedAxisVector3 : Vector3 = Vector3_new(NormalizedAxis.x, NormalizedAxis.y, NormalizedAxis.z)
-				MinimumAxis = if dot(NormalizedAxis, DirectionAToB) >= 0 then NormalizedAxisVector3 else -NormalizedAxisVector3
+				MinimumAxis = if dot(NormalizedAxis, DirectionAToB) >= 0 then NormalizedAxis else -NormalizedAxis
 			end
 		end
 	end

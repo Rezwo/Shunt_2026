@@ -92,7 +92,7 @@ Collision.PriorityQueue = PriorityQueue
 Collision.Debug = Debug
 
 function Collision.TestBoxAgainstBox(BoxA : Box, BoxB : Box) : boolean
-	local Distance : number = vector_magnitude(BoxA.Position - BoxB.Position)
+	local Distance : number = (BoxA.Position - BoxB.Position).Magnitude
 	if Distance > BoxA.BoundingRadius + BoxB.BoundingRadius then
 		return false
 	end
@@ -189,7 +189,7 @@ function Collision.RaycastAgainstBox(Origin : Vector3, Direction : Vector3, Targ
 end
 
 function Collision.TestCapsuleAgainstCapsule(CapsuleA : Capsule, CapsuleB : Capsule) : boolean
-	local Distance : number = vector_magnitude(CapsuleA.Position - CapsuleB.Position)
+	local Distance : number = (CapsuleA.Position - CapsuleB.Position).Magnitude
 	if Distance > CapsuleA.BoundingRadius + CapsuleB.BoundingRadius then
 		return false
 	end
@@ -249,7 +249,7 @@ function Collision.TestCapsuleAgainstSphere(TargetCapsule : Capsule, SphereCente
 end
 
 function Collision.TestCapsuleAgainstBox(TargetCapsule : Capsule, TargetBox : Box) : boolean
-	local Distance : number = vector_magnitude(TargetCapsule.Position - TargetBox.Position)
+	local Distance : number = (TargetCapsule.Position - TargetBox.Position).Magnitude
 	if Distance > TargetCapsule.BoundingRadius + TargetBox.BoundingRadius then
 		return false
 	end
@@ -295,7 +295,7 @@ function Collision.TestCapsuleAgainstBox(TargetCapsule : Capsule, TargetBox : Bo
 end
 
 function Collision.TestCylinderAgainstCylinder(CylinderA : Cylinder, CylinderB : Cylinder) : boolean
-	local Distance : number = vector_magnitude(CylinderA.Position - CylinderB.Position)
+	local Distance : number = (CylinderA.Position - CylinderB.Position).Magnitude
 	if Distance > CylinderA.BoundingRadius + CylinderB.BoundingRadius then
 		return false
 	end
@@ -388,7 +388,7 @@ function Collision.TestCylinderAgainstCylinder(CylinderA : Cylinder, CylinderB :
 end
 
 function Collision.TestCylinderAgainstCapsule(TargetCylinder : Cylinder, TargetCapsule : Capsule) : boolean
-	local Distance : number = vector_magnitude(TargetCylinder.Position - TargetCapsule.Position)
+	local Distance : number = (TargetCylinder.Position - TargetCapsule.Position).Magnitude
 	if Distance > TargetCylinder.BoundingRadius + TargetCapsule.BoundingRadius then
 		return false
 	end
@@ -420,7 +420,7 @@ function Collision.TestCylinderAgainstSphere(TargetCylinder : Cylinder, SphereCe
 end
 
 function Collision.TestCylinderAgainstBox(TargetCylinder : Cylinder, TargetBox : Box) : boolean
-	local Distance : number = vector_magnitude(TargetCylinder.Position - TargetBox.Position)
+	local Distance : number = (TargetCylinder.Position - TargetBox.Position).Magnitude
 	if Distance > TargetCylinder.BoundingRadius + TargetBox.BoundingRadius then
 		return false
 	end
