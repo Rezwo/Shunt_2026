@@ -11,7 +11,15 @@ local table_clear : <T>(t: {T}) -> () = table.clear
 
 local vector_magnitude : (vector) -> number = vector.magnitude
 
-type CellKey = string
+-- Integer cell key packing. Each axis gets 14 bits of signed range after bias,
+-- supporting cell coordinates from -(CellOffset) to +(CellOffset - 1).
+-- With CellRange = 8192 and default CellSize = 4 this covers ±32768 studs per axis.
+-- Increase CellOffset / CellRange for larger worlds (must satisfy CellRange^3 < 2^53).
+local CellOffset : number = 4096
+local CellRange : number = 8192
+local CellRange2 : number = CellRange * CellRange
+
+type CellKey = number
 
 type CellEntry<DataType> = {
 	Box : Box.Box,
@@ -118,7 +126,7 @@ local function ComputeAxisAlignedBoundingBox(SourceBox : Box.Box) : (Vector3, Ve
 end
 
 local function GenerateCellKey(CellX : number, CellY : number, CellZ : number) : CellKey
-	return `{CellX},{CellY},{CellZ}`
+	return (CellX + CellOffset) + (CellY + CellOffset) * CellRange + (CellZ + CellOffset) * CellRange2
 end
 
 function SpatialHashGrid.New<DataType>(CellSize : number) : SpatialHashGrid<DataType>

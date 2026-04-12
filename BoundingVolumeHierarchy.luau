@@ -81,6 +81,7 @@ local BinCounts = table_create(BIN_COUNT) :: { number }
 local BinBoundingBoxMinimum = table_create(BIN_COUNT) :: { vector }
 local BinBoundingBoxMaximum = table_create(BIN_COUNT) :: { vector }
 local TraversalStack = table_create(64) :: { number }
+local RaycastAllTraversalStack = table_create(64) :: { number }
 
 local function CalculateSurfaceArea(Minimum : vector, Maximum : vector) : number
 	local Extent : vector = Maximum - Minimum
@@ -585,6 +586,82 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 	end
 
 	return Result
+end
+
+function BoundingVolumeHierarchy.RaycastAll<DataType>(
+	Hierarchy : BoundingVolumeHierarchy<DataType>,
+	Origin : vector,
+	Direction : vector,
+	MaximumDistance : number?
+) : { RaycastHit<DataType> }
+	local Results : { RaycastHit<DataType> } = {}
+
+	if Hierarchy.NodeCount == 0 then
+		return Results
+	end
+
+	local Nodes : { Node } = Hierarchy.Nodes
+	local Primitives : { Primitive<DataType> } = Hierarchy.Primitives
+	local Limit : number = MaximumDistance or huge
+
+	local InverseDirection : vector = vector_create(
+		1.0 / (if abs(Direction.x) < EPSILON then EPSILON else Direction.x),
+		1.0 / (if abs(Direction.y) < EPSILON then EPSILON else Direction.y),
+		1.0 / (if abs(Direction.z) < EPSILON then EPSILON else Direction.z)
+	)
+
+	local StackPointer : number = 1
+	RaycastAllTraversalStack[1] = 1
+
+	while StackPointer > 0 do
+		local NodeIndex : number = RaycastAllTraversalStack[StackPointer]
+		StackPointer -= 1
+
+		local CurrentNode : Node = Nodes[NodeIndex]
+
+		local T1 : vector = (CurrentNode.BoundingBoxMinimum - Origin) * InverseDirection
+		local T2 : vector = (CurrentNode.BoundingBoxMaximum - Origin) * InverseDirection
+
+		local TNear : vector = vector_min(T1, T2)
+		local TFar : vector = vector_max(T1, T2)
+
+		local TEnter : number = max(TNear.x, TNear.y, TNear.z, 0)
+		local TExit : number = min(TFar.x, TFar.y, TFar.z, Limit)
+
+		if TEnter > TExit then
+			continue
+		end
+
+		if CurrentNode.PrimitiveCount > 0 then
+			for Index = CurrentNode.StartIndex, CurrentNode.StartIndex + CurrentNode.PrimitiveCount - 1 do
+				local CurrentPrimitive : Primitive<DataType> = Primitives[Index]
+
+				local PrimitiveT1 : vector = (CurrentPrimitive.BoundingBox.Minimum - Origin) * InverseDirection
+				local PrimitiveT2 : vector = (CurrentPrimitive.BoundingBox.Maximum - Origin) * InverseDirection
+
+				local PrimitiveTNear : vector = vector_min(PrimitiveT1, PrimitiveT2)
+				local PrimitiveTFar : vector = vector_max(PrimitiveT1, PrimitiveT2)
+
+				local PrimitiveTEnter : number = max(PrimitiveTNear.x, PrimitiveTNear.y, PrimitiveTNear.z, 0)
+				local PrimitiveTExit : number = min(PrimitiveTFar.x, PrimitiveTFar.y, PrimitiveTFar.z, Limit)
+
+				if PrimitiveTEnter <= PrimitiveTExit then
+					table_insert(Results, { Data = CurrentPrimitive.Data, Distance = PrimitiveTEnter })
+				end
+			end
+		else
+			StackPointer += 1
+			RaycastAllTraversalStack[StackPointer] = NodeIndex + 1
+			StackPointer += 1
+			RaycastAllTraversalStack[StackPointer] = NodeIndex + CurrentNode.RightChildOffset
+		end
+	end
+
+	table.sort(Results, function(A : RaycastHit<DataType>, B : RaycastHit<DataType>) : boolean
+		return A.Distance < B.Distance
+	end)
+
+	return Results
 end
 
 function BoundingVolumeHierarchy.CreatePrimitiveFromBox<DataType>(

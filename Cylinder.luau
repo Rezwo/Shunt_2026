@@ -15,6 +15,17 @@ local min : (...number) -> number = math.min
 local vector_magnitude : (vector) -> number = vector.magnitude
 local vector_create : (number, number, number) -> vector = vector.create
 
+export type ReadonlyCylinder = {
+	+CoordinateFrame : CFrame,
+	+Height : number,
+	+Radius : number,
+	+Position : Vector3,
+	+PointA : Vector3,
+	+PointB : Vector3,
+	+AxisDirection : Vector3,
+	+BoundingRadius : number,
+}
+
 export type CylinderData = {
 	CoordinateFrame : CFrame,
 	Height : number,
@@ -30,6 +41,7 @@ export type Cylinder = CylinderData & {
 	Update : (self : Cylinder, CoordinateFrame : CFrame, Height : number?, Radius : number?) -> (),
 	UpdateCoordinateFrame : (self : Cylinder, CoordinateFrame : CFrame) -> (),
 	Clone : (self : Cylinder) -> Cylinder,
+	Freeze : (self : Cylinder) -> ReadonlyCylinder,
 }
 
 type CylinderImplementation = {
@@ -41,6 +53,7 @@ type CylinderImplementation = {
 	Update : (self : Cylinder, CoordinateFrame : CFrame, Height : number?, Radius : number?) -> (),
 	UpdateCoordinateFrame : (self : Cylinder, CoordinateFrame : CFrame) -> (),
 	Clone : (self : Cylinder) -> Cylinder,
+	Freeze : (self : Cylinder) -> ReadonlyCylinder,
 }
 
 local Cylinder : CylinderImplementation = {} :: CylinderImplementation
@@ -152,6 +165,10 @@ end
 
 function Cylinder:Clone() : Cylinder
 	return Cylinder.New(self.CoordinateFrame, self.Height, self.Radius)
+end
+
+function Cylinder:Freeze() : ReadonlyCylinder
+	return self :: any :: ReadonlyCylinder
 end
 
 return Cylinder

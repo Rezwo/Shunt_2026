@@ -6,9 +6,14 @@ local SeparatingAxisTheorem = require(script.SeparatingAxisTheorem)
 local Box = require(script.Box)
 local Capsule = require(script.Capsule)
 local Cylinder = require(script.Cylinder)
+local Sphere = require(script.Sphere)
 local GeometryUtilities = require(script.GeometryUtilities)
 local SpatialHashGrid = require(script.SpatialHashGrid)
 local BoundingVolumeHierarchy = require(script.BoundingVolumeHierarchy)
+local ShapeModule = require(script.Shape)
+local TypeGuards = require(script.TypeGuards)
+local CollisionResult = require(script.CollisionResult)
+local PriorityQueue = require(script.PriorityQueue)
 local Debug = require(script.Debug)
 
 local sqrt : (number) -> number = math.sqrt
@@ -46,24 +51,44 @@ end
 
 export type Box = Box.Box
 export type Axis = Box.Axis
+export type ReadonlyBox = Box.ReadonlyBox
 export type Capsule = Capsule.Capsule
+export type ReadonlyCapsule = Capsule.ReadonlyCapsule
 export type Cylinder = Cylinder.Cylinder
+export type ReadonlyCylinder = Cylinder.ReadonlyCylinder
+export type Sphere = Sphere.Sphere
+export type SphereData = Sphere.SphereData
+export type ReadonlySphere = Sphere.ReadonlySphere
 export type SpatialHashGrid<DataType> = SpatialHashGrid.SpatialHashGrid<DataType>
 export type BoundingVolumeHierarchy<DataType> = BoundingVolumeHierarchy.BoundingVolumeHierarchy<DataType>
 export type Primitive<DataType> = BoundingVolumeHierarchy.Primitive<DataType>
 export type AxisAlignedBoundingBox = BoundingVolumeHierarchy.AxisAlignedBoundingBox
 export type RaycastHit<DataType> = BoundingVolumeHierarchy.RaycastHit<DataType>
 export type BoundingVolumeHierarchyStatistics = BoundingVolumeHierarchy.BoundingVolumeHierarchyStatistics
+export type Shape = ShapeModule.Shape
+export type ShapeKind = ShapeModule.ShapeKind
+export type BoxShape = ShapeModule.BoxShape
+export type CapsuleShape = ShapeModule.CapsuleShape
+export type CylinderShape = ShapeModule.CylinderShape
+export type SphereShape = ShapeModule.SphereShape
+export type CollisionResult = CollisionResult.CollisionResult
+export type ShapeRaycastResult = CollisionResult.ShapeRaycastResult
+export type PriorityQueue<T> = PriorityQueue.PriorityQueue<T>
 
 local Collision = {}
 
 Collision.Box = Box
 Collision.Capsule = Capsule
 Collision.Cylinder = Cylinder
+Collision.Sphere = Sphere
 Collision.GeometryUtilities = GeometryUtilities
 Collision.SpatialHashGrid = SpatialHashGrid
 Collision.SeparatingAxisTheorem = SeparatingAxisTheorem
 Collision.BoundingVolumeHierarchy = BoundingVolumeHierarchy
+Collision.Shape = ShapeModule
+Collision.TypeGuards = TypeGuards
+Collision.CollisionResult = CollisionResult
+Collision.PriorityQueue = PriorityQueue
 Collision.Debug = Debug
 
 function Collision.TestBoxAgainstBox(BoxA : Box, BoxB : Box) : boolean
@@ -821,5 +846,163 @@ function Collision.QueryBoundingVolumeHierarchyWithCylinder<DataType>(
 
 	return BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox(Hierarchy, Minimum, Maximum)
 end
+
+-- ─── Sphere collision tests ──────────────────────────────────────────────────
+
+function Collision.TestSphereAgainstSphere(SphereA : Sphere, SphereB : Sphere) : boolean
+	local Difference : vector = ToNativeVector(SphereA.Position - SphereB.Position)
+	local DistanceSquared : number = vector_dot(Difference, Difference)
+	local CombinedRadius : number = SphereA.Radius + SphereB.Radius
+	return DistanceSquared <= CombinedRadius * CombinedRadius
+end
+
+function Collision.TestSphereAgainstBoxTyped(TargetSphere : Sphere, TargetBox : Box) : boolean
+	return Collision.TestSphereAgainstBox(TargetSphere.Position, TargetSphere.Radius, TargetBox)
+end
+
+function Collision.TestSphereAgainstCapsule(TargetSphere : Sphere, TargetCapsule : Capsule) : boolean
+	return Collision.TestCapsuleAgainstSphere(TargetCapsule, TargetSphere.Position, TargetSphere.Radius)
+end
+
+function Collision.TestSphereAgainstCylinder(TargetSphere : Sphere, TargetCylinder : Cylinder) : boolean
+	return Collision.TestCylinderAgainstSphere(TargetCylinder, TargetSphere.Position, TargetSphere.Radius)
+end
+
+function Collision.RaycastAgainstSphere(Origin : Vector3, Direction : Vector3, TargetSphere : Sphere) : number?
+	local ToSphere : vector = ToNativeVector(Origin - TargetSphere.Position)
+	local DirVec : vector = ToNativeVector(Direction)
+	local A : number = vector_dot(DirVec, DirVec)
+	local B : number = 2 * vector_dot(ToSphere, DirVec)
+	local C : number = vector_dot(ToSphere, ToSphere) - TargetSphere.Radius * TargetSphere.Radius
+	local Discriminant : number = B * B - 4 * A * C
+	if Discriminant < 0 then
+		return nil
+	end
+	local SqrtDisc : number = sqrt(Discriminant)
+	local T1 : number = (-B - SqrtDisc) / (2 * A)
+	local T2 : number = (-B + SqrtDisc) / (2 * A)
+	if T1 >= 0 then
+		return T1
+	elseif T2 >= 0 then
+		return T2
+	end
+	return nil
+end
+
+-- ─── CollisionResult wrappers ─────────────────────────────────────────────────
+
+function Collision.TestBoxAgainstBoxResult(BoxA : Box, BoxB : Box) : CollisionResult
+	local Hit : boolean, Depth : number?, Normal : Vector3? =
+		SeparatingAxisTheorem.TestWithPenetration(
+			BoxA.CoordinateFrame, BoxA.Vertices, BoxA.Axes,
+			BoxB.CoordinateFrame, BoxB.Vertices, BoxB.Axes
+		)
+	if not Hit then
+		return CollisionResult.Miss()
+	end
+	return CollisionResult.FromHit(Depth :: number, Normal)
+end
+
+function Collision.TestCapsuleAgainstCapsuleResult(CapsuleA : Capsule, CapsuleB : Capsule) : CollisionResult
+	local Hit : boolean, Depth : number, Normal : Vector3?, ContactA : Vector3, ContactB : Vector3 =
+		Collision.TestCapsuleAgainstCapsuleWithPenetration(CapsuleA, CapsuleB)
+	if not Hit then
+		return CollisionResult.Miss()
+	end
+	return CollisionResult.FromHit(Depth, Normal, ContactA, ContactB)
+end
+
+function Collision.TestCylinderAgainstCylinderResult(CylinderA : Cylinder, CylinderB : Cylinder) : CollisionResult
+	local Hit : boolean, Depth : number, Normal : Vector3?, ContactA : Vector3, ContactB : Vector3 =
+		Collision.TestCylinderAgainstCylinderWithPenetration(CylinderA, CylinderB)
+	if not Hit then
+		return CollisionResult.Miss()
+	end
+	return CollisionResult.FromHit(Depth, Normal, ContactA, ContactB)
+end
+
+-- ─── BVH typed-sphere query ───────────────────────────────────────────────────
+
+function Collision.QueryBoundingVolumeHierarchyWithSphereTyped<DataType>(
+	Hierarchy : BoundingVolumeHierarchy<DataType>,
+	QuerySphere : Sphere
+) : { DataType }
+	return Collision.QueryBoundingVolumeHierarchyWithSphere(Hierarchy, QuerySphere.Position, QuerySphere.Radius)
+end
+
+-- ─── BVH RaycastAll ───────────────────────────────────────────────────────────
+
+function Collision.RaycastAllAgainstBoundingVolumeHierarchy<DataType>(
+	Hierarchy : BoundingVolumeHierarchy<DataType>,
+	Origin : Vector3,
+	Direction : Vector3,
+	MaximumDistance : number?
+) : { RaycastHit<DataType> }
+	local OriginVector : vector = vector_create(Origin.X, Origin.Y, Origin.Z)
+	local DirectionVector : vector = vector_create(Direction.X, Direction.Y, Direction.Z)
+	return BoundingVolumeHierarchy.RaycastAll(Hierarchy, OriginVector, DirectionVector, MaximumDistance)
+end
+
+-- ─── Shape dispatch setup ─────────────────────────────────────────────────────
+-- Wired here (after all collision functions exist) to avoid a circular require.
+
+ShapeModule.SetDispatch({
+	Box = {
+		Box      = function(A : ShapeModule.Shape, B : ShapeModule.Shape) : boolean
+			return Collision.TestBoxAgainstBox(A :: Box, B :: Box)
+		end,
+		Capsule  = function(A : ShapeModule.Shape, B : ShapeModule.Shape) : boolean
+			return Collision.TestCapsuleAgainstBox(B :: Capsule, A :: Box)
+		end,
+		Cylinder = function(A : ShapeModule.Shape, B : ShapeModule.Shape) : boolean
+			return Collision.TestCylinderAgainstBox(B :: Cylinder, A :: Box)
+		end,
+		Sphere   = function(A : ShapeModule.Shape, B : ShapeModule.Shape) : boolean
+			return Collision.TestSphereAgainstBoxTyped(B :: Sphere, A :: Box)
+		end,
+	},
+	Capsule = {
+		Box      = function(A : ShapeModule.Shape, B : ShapeModule.Shape) : boolean
+			return Collision.TestCapsuleAgainstBox(A :: Capsule, B :: Box)
+		end,
+		Capsule  = function(A : ShapeModule.Shape, B : ShapeModule.Shape) : boolean
+			return Collision.TestCapsuleAgainstCapsule(A :: Capsule, B :: Capsule)
+		end,
+		Cylinder = function(A : ShapeModule.Shape, B : ShapeModule.Shape) : boolean
+			return Collision.TestCylinderAgainstCapsule(B :: Cylinder, A :: Capsule)
+		end,
+		Sphere   = function(A : ShapeModule.Shape, B : ShapeModule.Shape) : boolean
+			return Collision.TestSphereAgainstCapsule(B :: Sphere, A :: Capsule)
+		end,
+	},
+	Cylinder = {
+		Box      = function(A : ShapeModule.Shape, B : ShapeModule.Shape) : boolean
+			return Collision.TestCylinderAgainstBox(A :: Cylinder, B :: Box)
+		end,
+		Capsule  = function(A : ShapeModule.Shape, B : ShapeModule.Shape) : boolean
+			return Collision.TestCylinderAgainstCapsule(A :: Cylinder, B :: Capsule)
+		end,
+		Cylinder = function(A : ShapeModule.Shape, B : ShapeModule.Shape) : boolean
+			return Collision.TestCylinderAgainstCylinder(A :: Cylinder, B :: Cylinder)
+		end,
+		Sphere   = function(A : ShapeModule.Shape, B : ShapeModule.Shape) : boolean
+			return Collision.TestSphereAgainstCylinder(B :: Sphere, A :: Cylinder)
+		end,
+	},
+	Sphere = {
+		Box      = function(A : ShapeModule.Shape, B : ShapeModule.Shape) : boolean
+			return Collision.TestSphereAgainstBoxTyped(A :: Sphere, B :: Box)
+		end,
+		Capsule  = function(A : ShapeModule.Shape, B : ShapeModule.Shape) : boolean
+			return Collision.TestSphereAgainstCapsule(A :: Sphere, B :: Capsule)
+		end,
+		Cylinder = function(A : ShapeModule.Shape, B : ShapeModule.Shape) : boolean
+			return Collision.TestSphereAgainstCylinder(A :: Sphere, B :: Cylinder)
+		end,
+		Sphere   = function(A : ShapeModule.Shape, B : ShapeModule.Shape) : boolean
+			return Collision.TestSphereAgainstSphere(A :: Sphere, B :: Sphere)
+		end,
+	},
+})
 
 return Collision
