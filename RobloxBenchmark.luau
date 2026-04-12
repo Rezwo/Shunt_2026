@@ -258,7 +258,11 @@ local function BenchmarkNarrowPhase(
 	end
 	RobloxTime /= ITERATIONS
 
-	-- Shunt SpatialHashGrid:QueryExact() — full SAT narrow-phase per candidate
+	-- Shunt SpatialHashGrid:QueryExact() — SAT narrow-phase per candidate
+	-- NOTE: Roblox GetPartBoundsInBox only tests AABB overlap (no rotation awareness).
+	-- QueryExact runs full 15-axis SAT per candidate, so it is doing strictly more
+	-- work and will naturally cost more. The value is correctness for rotated OBBs,
+	-- not raw speed versus an AABB-only API.
 	local ShuntHits = 0
 	local ShuntTime = 0
 	for _ = 1, ITERATIONS do
@@ -271,10 +275,11 @@ local function BenchmarkNarrowPhase(
 	end
 	ShuntTime /= ITERATIONS
 	local ShuntAvgHits = ShuntHits / ITERATIONS / NUM_QUERIES
+	local RobloxAvgHitsExact = RobloxHits / ITERATIONS / NUM_QUERIES
 
-	print(string.format("  Roblox Workspace:GetPartBoundsInBox()   %.4f ms  (AABB only)", RobloxTime * 1000))
-	print(string.format("  Shunt  SpatialHashGrid:QueryExact()     %.4f ms  (%.1f avg hits, full SAT)", ShuntTime * 1000, ShuntAvgHits))
-	print(string.format("  Speedup: %.2fx  [note: Shunt is exact OBB, Roblox is AABB]", RobloxTime / ShuntTime))
+	print(string.format("  Roblox Workspace:GetPartBoundsInBox()   %.4f ms  (%.1f avg hits, AABB only — no rotation)", RobloxTime * 1000, RobloxAvgHitsExact))
+	print(string.format("  Shunt  SpatialHashGrid:QueryExact()     %.4f ms  (%.1f avg hits, full 15-axis SAT)", ShuntTime * 1000, ShuntAvgHits))
+	print(string.format("  Speedup: %.2fx  (Shunt does exact OBB; Roblox only does AABB — not equivalent)", RobloxTime / ShuntTime))
 
 	return RobloxTime, ShuntTime
 end
@@ -297,27 +302,36 @@ local function CorrectnessCheck(
 	OverlapP.FilterType = Enum.RaycastFilterType.Include
 	OverlapP.FilterDescendantsInstances = { Folder }
 
+	-- Compare QueryExact (full SAT) against Roblox GetPartBoundsInBox (AABB).
+	-- For axis-aligned query boxes against axis-aligned test parts, both should
+	-- return the same set. Any discrepancy = a collision detection bug.
+	-- We allow ±1 tolerance for floating-point boundary cases.
 	local TotalChecked = 0
 	local TotalMismatch = 0
+	local MismatchExamples : { string } = {}
 
-	-- Sample 20 queries
 	for I = 1, 20 do
 		local RobloxResults = Workspace:GetPartBoundsInBox(QueryCFrames[I], QuerySize, OverlapP)
-		local ShuntResults = Grid:Query(QueryBoxes[I])
+		local ShuntResults = Grid:QueryExact(QueryBoxes[I])
 		TotalChecked += 1
 
-		-- Roblox and Shunt broad-phase counts should be close
-		-- (Shunt may return a few false positives from AABB expansion; exact matches after QueryExact)
 		local Diff = math.abs(#RobloxResults - #ShuntResults)
-		if Diff > #RobloxResults * 0.5 + 2 then
+		if Diff > 1 then
 			TotalMismatch += 1
+			if #MismatchExamples < 3 then
+				table.insert(MismatchExamples, string.format("query %d: Roblox=%d Shunt=%d", I, #RobloxResults, #ShuntResults))
+			end
 		end
 	end
 
 	if TotalMismatch == 0 then
-		print(string.format("  PASS — All %d sampled queries within tolerance", TotalChecked))
+		print(string.format("  PASS — All %d queries match within ±1 (floating-point boundary tolerance)", TotalChecked))
 	else
-		print(string.format("  WARN — %d/%d queries had large count divergence (check cell size)", TotalMismatch, TotalChecked))
+		print(string.format("  WARN — %d/%d queries diverged by >1:", TotalMismatch, TotalChecked))
+		for _, Example in MismatchExamples do
+			print(string.format("    %s", Example))
+		end
+		print("  (Expected for rotated parts — Roblox uses AABB, Shunt uses exact OBB)")
 	end
 end
 
