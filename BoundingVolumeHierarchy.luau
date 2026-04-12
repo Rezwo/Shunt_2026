@@ -11,7 +11,7 @@ local min : (...number) -> number = math.min
 local max : (...number) -> number = math.max
 local huge : number = math.huge
 
-local table_create : <T>(count: number, value: T?) -> {T} = table.create
+local table_create = table.create
 local table_insert : <T>(t: {T}, v: T) -> () = table.insert
 
 local vector_dot : (vector, vector) -> number = vector.dot

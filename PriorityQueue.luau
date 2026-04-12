@@ -2,10 +2,10 @@
 --!optimize 2
 --!native
 
-local table_create : <T>(Count : number, Value : T?) -> {T} = table.create
+local table_create = table.create
 
 export type PriorityQueue<T> = {
-	Heap : {T},
+	Heap : {T?},
 	Comparator : (T, T) -> boolean,
 	Count : number,
 	Insert : (self : PriorityQueue<T>, Value : T) -> (),
@@ -30,11 +30,11 @@ type PriorityQueueImplementation = {
 local PriorityQueue : PriorityQueueImplementation = {} :: PriorityQueueImplementation
 PriorityQueue.__index = PriorityQueue
 
-local function SiftUp<T>(Heap : {T}, Count : number, Comparator : (T, T) -> boolean)
+local function SiftUp<T>(Heap : {T?}, Count : number, Comparator : (T, T) -> boolean)
 	local Index : number = Count
 	while Index > 1 do
 		local Parent : number = Index // 2
-		if Comparator(Heap[Index], Heap[Parent]) then
+		if Comparator(Heap[Index] :: T, Heap[Parent] :: T) then
 			Heap[Index], Heap[Parent] = Heap[Parent], Heap[Index]
 			Index = Parent
 		else
@@ -43,17 +43,17 @@ local function SiftUp<T>(Heap : {T}, Count : number, Comparator : (T, T) -> bool
 	end
 end
 
-local function SiftDown<T>(Heap : {T}, Count : number, Comparator : (T, T) -> boolean)
+local function SiftDown<T>(Heap : {T?}, Count : number, Comparator : (T, T) -> boolean)
 	local Index : number = 1
 	while true do
 		local Left : number = Index * 2
 		local Right : number = Left + 1
 		local Smallest : number = Index
 
-		if Left <= Count and Comparator(Heap[Left], Heap[Smallest]) then
+		if Left <= Count and Comparator(Heap[Left] :: T, Heap[Smallest] :: T) then
 			Smallest = Left
 		end
-		if Right <= Count and Comparator(Heap[Right], Heap[Smallest]) then
+		if Right <= Count and Comparator(Heap[Right] :: T, Heap[Smallest] :: T) then
 			Smallest = Right
 		end
 
@@ -68,7 +68,7 @@ end
 
 function PriorityQueue.New<T>(Comparator : (T, T) -> boolean) : PriorityQueue<T>
 	local Self = setmetatable({}, PriorityQueue) :: any
-	Self.Heap = table_create(64)
+	Self.Heap = table_create(64) :: {any}
 	Self.Comparator = Comparator
 	Self.Count = 0
 	return Self
@@ -93,7 +93,7 @@ function PriorityQueue:Pop()
 	if Count > 1 then
 		SiftDown(self.Heap, Count - 1, self.Comparator)
 	end
-	return Top
+	return Top :: any
 end
 
 function PriorityQueue:Peek()
