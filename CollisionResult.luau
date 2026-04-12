@@ -1,0 +1,46 @@
+--!strict
+--!optimize 2
+--!native
+
+export type CollisionResult = {
+	Hit : boolean,
+	Depth : number?,
+	Normal : Vector3?,
+	ContactA : Vector3?,
+	ContactB : Vector3?,
+}
+
+export type ShapeRaycastResult = {
+	Hit : boolean,
+	Distance : number?,
+}
+
+type CollisionResultImplementation = {
+	Miss : () -> CollisionResult,
+	FromHit : (Depth : number, Normal : Vector3?, ContactA : Vector3?, ContactB : Vector3?) -> CollisionResult,
+}
+
+local CollisionResult : CollisionResultImplementation = {} :: CollisionResultImplementation
+
+function CollisionResult.Miss() : CollisionResult
+	return {
+		Hit = false,
+	}
+end
+
+function CollisionResult.FromHit(
+	Depth : number,
+	Normal : Vector3?,
+	ContactA : Vector3?,
+	ContactB : Vector3?
+) : CollisionResult
+	return {
+		Hit = true,
+		Depth = Depth,
+		Normal = Normal,
+		ContactA = ContactA,
+		ContactB = ContactB,
+	}
+end
+
+return CollisionResult

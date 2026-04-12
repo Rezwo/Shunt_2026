@@ -14,6 +14,16 @@ local min : (...number) -> number = math.min
 local vector_magnitude : (vector) -> number = vector.magnitude
 local vector_create : (number, number, number) -> vector = vector.create
 
+export type ReadonlyCapsule = {
+	+CoordinateFrame : CFrame,
+	+Height : number,
+	+Radius : number,
+	+Position : Vector3,
+	+PointA : Vector3,
+	+PointB : Vector3,
+	+BoundingRadius : number,
+}
+
 export type CapsuleData = {
 	CoordinateFrame : CFrame,
 	Height : number,
@@ -28,6 +38,7 @@ export type Capsule = CapsuleData & {
 	Update : (self : Capsule, CoordinateFrame : CFrame, Height : number?, Radius : number?) -> (),
 	UpdateCoordinateFrame : (self : Capsule, CoordinateFrame : CFrame) -> (),
 	Clone : (self : Capsule) -> Capsule,
+	Freeze : (self : Capsule) -> ReadonlyCapsule,
 }
 
 type CapsuleImplementation = {
@@ -39,6 +50,7 @@ type CapsuleImplementation = {
 	Update : (self : Capsule, CoordinateFrame : CFrame, Height : number?, Radius : number?) -> (),
 	UpdateCoordinateFrame : (self : Capsule, CoordinateFrame : CFrame) -> (),
 	Clone : (self : Capsule) -> Capsule,
+	Freeze : (self : Capsule) -> ReadonlyCapsule,
 }
 
 local Capsule : CapsuleImplementation = {} :: CapsuleImplementation
@@ -138,6 +150,10 @@ end
 
 function Capsule:Clone() : Capsule
 	return Capsule.New(self.CoordinateFrame, self.Height, self.Radius)
+end
+
+function Capsule:Freeze() : ReadonlyCapsule
+	return self :: any :: ReadonlyCapsule
 end
 
 return Capsule

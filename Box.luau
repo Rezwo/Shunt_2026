@@ -25,6 +25,15 @@ export type Axis = {
 	Normal : Vector3,
 }
 
+export type ReadonlyBox = {
+	+CoordinateFrame : CFrame,
+	+Size : Vector3,
+	+Position : Vector3,
+	+BoundingRadius : number,
+	+Vertices : {Vector3},
+	+Axes : {Axis},
+}
+
 export type BoxData = {
 	CoordinateFrame : CFrame,
 	Size : Vector3,
@@ -38,6 +47,7 @@ export type Box = BoxData & {
 	Update : (self : Box, CoordinateFrame : CFrame, Size : Vector3?) -> (),
 	UpdateCoordinateFrame : (self : Box, CoordinateFrame : CFrame) -> (),
 	Clone : (self : Box) -> Box,
+	Freeze : (self : Box) -> ReadonlyBox,
 }
 
 type BoxImplementation = {
@@ -48,6 +58,7 @@ type BoxImplementation = {
 	Update : (self : Box, CoordinateFrame : CFrame, Size : Vector3?) -> (),
 	UpdateCoordinateFrame : (self : Box, CoordinateFrame : CFrame) -> (),
 	Clone : (self : Box) -> Box,
+	Freeze : (self : Box) -> ReadonlyBox,
 }
 
 local Box : BoxImplementation = {} :: BoxImplementation
@@ -120,6 +131,10 @@ end
 
 function Box:Clone() : Box
 	return Box.New(self.CoordinateFrame, self.Size)
+end
+
+function Box:Freeze() : ReadonlyBox
+	return self :: any :: ReadonlyBox
 end
 
 return Box
