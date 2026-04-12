@@ -26,7 +26,7 @@ local cos : (number) -> number = math.cos
 local sin : (number) -> number = math.sin
 local pi : number = math.pi
 
-local table_create : <T>(count: number, value: T?) -> {T} = table.create
+local table_create = table.create
 local table_insert : <T>(t: {T}, v: T) -> () = table.insert
 
 local vector_dot : (vector, vector) -> number = vector.dot
@@ -721,7 +721,7 @@ end
 function Collision.BuildBoundingVolumeHierarchy<DataType>(
 	Items : { { Box : Box, Data : DataType } }
 ) : BoundingVolumeHierarchy<DataType>
-	local Primitives : { Primitive<DataType> } = table_create(#Items)
+	local Primitives : { Primitive<DataType> } = table_create(#Items) :: any
 
 	for Index, Item in Items do
 		Primitives[Index] = BoundingVolumeHierarchy.CreatePrimitiveFromBox(Item.Box, Item.Data)
@@ -731,7 +731,7 @@ function Collision.BuildBoundingVolumeHierarchy<DataType>(
 end
 
 function Collision.BuildBoundingVolumeHierarchyFromBoxes(Boxes : { Box }) : BoundingVolumeHierarchy<Box>
-	local Primitives : { Primitive<Box> } = table_create(#Boxes)
+	local Primitives : { Primitive<Box> } = table_create(#Boxes) :: any
 
 	for Index, SourceBox in Boxes do
 		Primitives[Index] = BoundingVolumeHierarchy.CreatePrimitiveFromBox(SourceBox, SourceBox)
