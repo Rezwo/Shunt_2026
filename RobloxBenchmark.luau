@@ -50,13 +50,11 @@ local function PartToShuntBox(Part : BasePart) : Collision.Box
 	return Collision.Box.New(Part.CFrame, Part.Size)
 end
 
--- Benchmark: Roblox FindPartBoundsInRadius
-local function BenchmarkRobloxFindBoundsInRadius(TestParts : { BasePart })
-	print("\n=== Roblox FindPartBoundsInRadius ===")
+-- Benchmark: Roblox GetPartBoundsInRadius (modern API)
+local function BenchmarkRobloxGetPartBoundsInRadius(TestParts : { BasePart })
+	print("\n=== Roblox GetPartBoundsInRadius ===")
 
-	local Region3 = Region3.new(Vector3.new(-50, -50, -50), Vector3.new(50, 50, 50))
-	Region3 = Region3:ExpandToGrid(4)
-
+	local Workspace = game:GetService("Workspace")
 	local QueryPositions = {}
 	for _ = 1, NUM_QUERIES do
 		table.insert(QueryPositions, Vector3.new(
@@ -72,7 +70,7 @@ local function BenchmarkRobloxFindBoundsInRadius(TestParts : { BasePart })
 	for _ = 1, BENCHMARK_ITERATIONS do
 		local Start = os_clock()
 		for _, Pos in QueryPositions do
-			local Hits = Region3:FindPartBoundsInRadius(Pos, 10)
+			local Hits = Workspace:FindPartBoundsInRadius(Pos, 10)
 			TotalHits += #Hits
 		end
 		TotalTime += os_clock() - Start
@@ -222,7 +220,7 @@ local function RunBenchmarks()
 	task.wait(1) -- Give physics time to settle
 
 	-- Run benchmarks
-	local RobloxTime = BenchmarkRobloxFindBoundsInRadius(TestParts)
+	local RobloxTime = BenchmarkRobloxGetPartBoundsInRadius(TestParts)
 	local BVHTime = BenchmarkShuntBVHRaycast(TestParts)
 	local GridTime = BenchmarkShuntSpatialHashGrid(TestParts)
 
@@ -233,9 +231,9 @@ local function RunBenchmarks()
 	print("\n========================================")
 	print("SUMMARY")
 	print("========================================")
-	print(string.format("Roblox FindBoundsInRadius: %.4f ms", RobloxTime * 1000))
-	print(string.format("Shunt BVH Raycast:         %.4f ms", BVHTime * 1000))
-	print(string.format("Shunt SpatialHashGrid:     %.4f ms", GridTime * 1000))
+	print(string.format("Roblox GetPartBoundsInRadius: %.4f ms", RobloxTime * 1000))
+	print(string.format("Shunt BVH Raycast:            %.4f ms", BVHTime * 1000))
+	print(string.format("Shunt SpatialHashGrid:        %.4f ms", GridTime * 1000))
 	print(string.format("\nBVH vs Roblox: %.2fx", RobloxTime / BVHTime))
 	print(string.format("Grid vs Roblox: %.2fx", RobloxTime / GridTime))
 	print("========================================")

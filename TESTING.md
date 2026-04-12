@@ -70,7 +70,7 @@ BVH/Grid speedup: 1.25x
 
 ### What It Tests
 
-- **Roblox FindPartBoundsInRadius** — Native Roblox spatial query
+- **Roblox GetPartBoundsInRadius** — Modern native Roblox spatial query (successor to Region3)
 - **Shunt BVH Raycast** — SAH-binned BVH performance
 - **Shunt SpatialHashGrid** — Integer key hash grid performance
 - **Direct Collision Tests** — Box/Sphere/Shape correctness in Studio
@@ -111,7 +111,7 @@ SHUNT_2026 vs ROBLOX BENCHMARK
 Creating 500 test parts...
 Created 500 test parts
 
-=== Roblox FindPartBoundsInRadius ===
+=== Roblox GetPartBoundsInRadius ===
 Avg time per batch: 2.3456 ms
 Avg hits per query: 8.5
 
@@ -133,9 +133,9 @@ Shunt Shape dispatch: false
 ========================================
 SUMMARY
 ========================================
-Roblox FindBoundsInRadius: 2.3456 ms
-Shunt BVH Raycast:         0.8901 ms
-Shunt SpatialHashGrid:     0.6789 ms
+Roblox GetPartBoundsInRadius: 2.3456 ms
+Shunt BVH Raycast:            0.8901 ms
+Shunt SpatialHashGrid:        0.6789 ms
 
 BVH vs Roblox: 2.64x
 Grid vs Roblox: 3.46x
@@ -164,7 +164,7 @@ Grid vs Roblox: 3.46x
 
 | Test | Time | Notes |
 |------|------|-------|
-| Roblox FindBoundsInRadius | 2-4 ms | Native, but region-based (less flexible) |
+| Roblox GetPartBoundsInRadius | 2-4 ms | Native, sphere-radius based query |
 | Shunt BVH Raycast | 0.5-2 ms | Better for ray queries, complex shapes |
 | Shunt SpatialHashGrid | 0.3-1 ms | Fastest for broad-phase, fixed grid size |
 
