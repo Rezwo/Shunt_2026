@@ -382,6 +382,48 @@ local function BoundingVolumeHierarchyAgreement()
 	Assert(EmptyStats.NodeCount == 0 and EmptyStats.LeafCount == 0, "empty BVH statistics should be valid")
 end
 
+local function BoundingVolumeHierarchyRaycastAgreement()
+	local Boxes = {
+		Collision.Box.New(CFrame.new(-4, 0, 0), Vector3.new(4, 4, 4)),
+		Collision.Box.New(CFrame.new(3, 1, 0), Vector3.new(4, 4, 4)),
+		Collision.Box.New(CFrame.new(10, -2, 0), Vector3.new(4, 4, 4)),
+	}
+
+	local Hierarchy = Collision.BuildBoundingVolumeHierarchyFromBoxes(Boxes)
+	local Rays = {
+		{ Origin = Vector3.new(-20, 0, 0), Direction = Vector3.new(40, 0, 0), Expected = Boxes[1] },
+		{ Origin = Vector3.new(-20, 1, 0), Direction = Vector3.new(40, 0, 0), Expected = Boxes[1] },
+		{ Origin = Vector3.new(-20, 3.01, 0), Direction = Vector3.new(40, -1e-9, 0), Expected = nil },
+		{ Origin = Vector3.new(-20, 2.5, 0), Direction = Vector3.new(40, 1e-9, 0), Expected = Boxes[2] },
+		{ Origin = Vector3.new(0, 10, 0), Direction = Vector3.new(0, -20, 0), Expected = Boxes[2] },
+	}
+
+	for Index : number = 1, #Rays do
+		local Ray = Rays[Index]
+		local ExpectedBox : any = nil
+		local ExpectedDistance : number? = nil
+
+		for BoxIndex : number = 1, #Boxes do
+			local Distance : number? = Collision.RaycastAgainstBox(Ray.Origin, Ray.Direction, Boxes[BoxIndex])
+			if Distance ~= nil and (ExpectedDistance == nil or Distance < ExpectedDistance) then
+				ExpectedDistance = Distance
+				ExpectedBox = Boxes[BoxIndex]
+			end
+		end
+
+		Assert(ExpectedBox == Ray.Expected, `raycast regression {Index}: expected fixture setup mismatch`)
+
+		local Actual = Collision.RaycastAgainstBoundingVolumeHierarchy(Hierarchy, Ray.Origin, Ray.Direction, 100)
+		if ExpectedBox == nil then
+			Assert(Actual == nil, `raycast regression {Index}: expected no hit`)
+		else
+			Assert(Actual ~= nil, `raycast regression {Index}: expected a hit`)
+			Assert(Actual.Data == ExpectedBox, `raycast regression {Index}: wrong hit target`)
+			Assert(ExpectedDistance ~= nil and math.abs(Actual.Distance - ExpectedDistance) < 1e-4, `raycast regression {Index}: wrong hit distance`)
+		end
+	end
+end
+
 local function BoundingVolumeHierarchyLargeQueryRegression()
 	local Boxes : { any } = table.create(96)
 	for Index : number = 1, 96 do
@@ -587,6 +629,7 @@ local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "SweepAndPruneIncrementalParityRegression", Run = SweepAndPruneIncrementalParityRegression },
 	{ Name = "SpatialHashGridRegression", Run = SpatialHashGridRegression },
 	{ Name = "BoundingVolumeHierarchyAgreement", Run = BoundingVolumeHierarchyAgreement },
+	{ Name = "BoundingVolumeHierarchyRaycastAgreement", Run = BoundingVolumeHierarchyRaycastAgreement },
 	{ Name = "BoundingVolumeHierarchyLargeQueryRegression", Run = BoundingVolumeHierarchyLargeQueryRegression },
 	{ Name = "GenericShapeResultRegression", Run = GenericShapeResultRegression },
 	{ Name = "ConvexSolverCompatibilityRegression", Run = ConvexSolverCompatibilityRegression },

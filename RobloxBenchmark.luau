@@ -570,6 +570,27 @@ local function BruteForceExactBoxSet(Scene : SceneData, QueryBox : Collision.Box
 	return Result
 end
 
+local function BruteForceRaycast(
+	Scene : SceneData,
+	Origin : Vector3,
+	Direction : Vector3,
+	MaximumDistance : number
+) : BasePart?
+	local BestPart : BasePart? = nil
+	local BestDistance : number = MaximumDistance
+
+	for Index : number = 1, #Scene.Parts do
+		local Part : BasePart = Scene.Parts[Index]
+		local Distance : number? = Collision.RaycastAgainstBox(Origin, Direction, Scene.PartToBox[Part])
+		if Distance ~= nil and Distance <= BestDistance then
+			BestDistance = Distance
+			BestPart = Part
+		end
+	end
+
+	return BestPart
+end
+
 local function BenchmarkRaycast(
 	Config : ResolvedBenchmarkConfig,
 	Scene : SceneData,
@@ -1095,21 +1116,26 @@ local function PrintBuildStats(Stats : SceneBuildStats)
 	))
 end
 
-local function PrintComparisonRound(Index : number, Round : ComparisonRound)
+local function PrintComparisonRound(Index : number, Round : ComparisonRound, QueryCount : number)
+	local RobloxPerQuery : number = Round.Roblox.AverageHits / QueryCount
+	local ShuntPerQuery : number = Round.Shunt.AverageHits / QueryCount
+
 	print("")
 	print(string.format("Round %d: %s", Index, Round.Name))
 	if Round.Note ~= nil then
 		print(string.format("  Note: %s", Round.Note))
 	end
 	print(string.format(
-		"  Roblox: %.4f ms  (%.1f avg hits)",
+		"  Roblox: %.4f ms  (%.1f hits/batch, %.3f/query)",
 		Round.Roblox.AverageSeconds * 1000,
-		Round.Roblox.AverageHits
+		Round.Roblox.AverageHits,
+		RobloxPerQuery
 	))
 	print(string.format(
-		"  Shunt:  %.4f ms  (%.1f avg hits)",
+		"  Shunt:  %.4f ms  (%.1f hits/batch, %.3f/query)",
 		Round.Shunt.AverageSeconds * 1000,
-		Round.Shunt.AverageHits
+		Round.Shunt.AverageHits,
+		ShuntPerQuery
 	))
 	print(string.format("  Speedup: %.2fx", Round.Speedup))
 end
@@ -1134,6 +1160,56 @@ local function PrintCorrectnessCheck(Check : CorrectnessCheck)
 			print(string.format("    %s", Check.Samples[Index]))
 		end
 	end
+end
+
+local function CheckRaycastAgreement(
+	Scene : SceneData,
+	Queries : { RayQuery },
+	MaximumDistance : number
+) : CorrectnessCheck
+	local RobloxParams : RaycastParams = RaycastParams.new()
+	RobloxParams.FilterType = Enum.RaycastFilterType.Include
+	RobloxParams.FilterDescendantsInstances = { Scene.Folder }
+
+	local Checked : number = math.min(20, #Queries)
+	local Failures : number = 0
+	local Samples : { string } = {}
+
+	for Index : number = 1, Checked do
+		local Query : RayQuery = Queries[Index]
+		local Expected : BasePart? = BruteForceRaycast(Scene, Query.Origin, Query.Direction, MaximumDistance)
+		local RobloxResult : RaycastResult? = Workspace:Raycast(Query.Origin, Query.Direction, RobloxParams)
+		local ShuntResult = Collision.RaycastAgainstBoundingVolumeHierarchy(
+			Scene.PartHierarchy,
+			Query.Origin,
+			Query.Direction,
+			MaximumDistance
+		)
+
+		local RobloxPart : BasePart? = if RobloxResult == nil then nil else RobloxResult.Instance :: BasePart
+		local ShuntPart : BasePart? = if ShuntResult == nil then nil else ShuntResult.Data
+
+		if RobloxPart ~= Expected or ShuntPart ~= Expected then
+			Failures += 1
+			if #Samples < 3 then
+				Samples[#Samples + 1] = string.format(
+					"query %d: expected=%s roblox=%s shunt=%s",
+					Index,
+					if Expected == nil then "nil" else Expected.Name,
+					if RobloxPart == nil then "nil" else RobloxPart.Name,
+					if ShuntPart == nil then "nil" else ShuntPart.Name
+				)
+			end
+		end
+	end
+
+	return {
+		Name = "Axis raycast first-hit agreement",
+		Passed = Failures == 0,
+		Checked = Checked,
+		Failures = Failures,
+		Samples = Samples,
+	}
 end
 
 local function RunInternal(ConfigOverride : BenchmarkConfig?) : RobloxBenchmarkReport
@@ -1186,13 +1262,14 @@ local function RunInternal(ConfigOverride : BenchmarkConfig?) : RobloxBenchmarkR
 	}
 
 	local CorrectnessChecks : { CorrectnessCheck } = {
+		CheckRaycastAgreement(AxisScene, RayQueries, Config.RayLength),
 		CheckAxisBroadPhase(AxisScene, AxisBoxQueries),
 		CheckSphereBroadPhase(AxisScene, SphereQueries),
 		CheckExactObb(RotatedScene, ExactBoxQueries),
 	}
 
 	for Index : number = 1, #ComparisonRounds do
-		PrintComparisonRound(Index, ComparisonRounds[Index])
+		PrintComparisonRound(Index, ComparisonRounds[Index], Config.NumQueries)
 	end
 
 	print("\nShunt-only appendix:")
