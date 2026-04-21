@@ -154,6 +154,73 @@ local function TestAxisAlignedBoundingBoxIntersection(
 		and MinimumA.z <= MaximumB.z and MaximumA.z >= MinimumB.z
 end
 
+local function RaycastAxisAlignedBoundingBox(
+	Minimum : vector,
+	Maximum : vector,
+	Origin : vector,
+	Direction : vector,
+	MaximumDistance : number
+) : (boolean, number, number)
+	local TEnter : number = 0
+	local TExit : number = MaximumDistance
+
+	if abs(Direction.x) < EPSILON then
+		if Origin.x < Minimum.x or Origin.x > Maximum.x then
+			return false, 0, 0
+		end
+	else
+		local InvX : number = 1.0 / Direction.x
+		local TX1 : number = (Minimum.x - Origin.x) * InvX
+		local TX2 : number = (Maximum.x - Origin.x) * InvX
+		if TX1 > TX2 then
+			TX1, TX2 = TX2, TX1
+		end
+		TEnter = max(TEnter, TX1)
+		TExit = min(TExit, TX2)
+		if TEnter > TExit then
+			return false, 0, 0
+		end
+	end
+
+	if abs(Direction.y) < EPSILON then
+		if Origin.y < Minimum.y or Origin.y > Maximum.y then
+			return false, 0, 0
+		end
+	else
+		local InvY : number = 1.0 / Direction.y
+		local TY1 : number = (Minimum.y - Origin.y) * InvY
+		local TY2 : number = (Maximum.y - Origin.y) * InvY
+		if TY1 > TY2 then
+			TY1, TY2 = TY2, TY1
+		end
+		TEnter = max(TEnter, TY1)
+		TExit = min(TExit, TY2)
+		if TEnter > TExit then
+			return false, 0, 0
+		end
+	end
+
+	if abs(Direction.z) < EPSILON then
+		if Origin.z < Minimum.z or Origin.z > Maximum.z then
+			return false, 0, 0
+		end
+	else
+		local InvZ : number = 1.0 / Direction.z
+		local TZ1 : number = (Minimum.z - Origin.z) * InvZ
+		local TZ2 : number = (Maximum.z - Origin.z) * InvZ
+		if TZ1 > TZ2 then
+			TZ1, TZ2 = TZ2, TZ1
+		end
+		TEnter = max(TEnter, TZ1)
+		TExit = min(TExit, TZ2)
+		if TEnter > TExit then
+			return false, 0, 0
+		end
+	end
+
+	return true, TEnter, TExit
+end
+
 local function GetLargestAxis(Minimum : vector, Maximum : vector) : number
 	local Extent : vector = Maximum - Minimum
 	if Extent.x > Extent.y then
@@ -674,12 +741,6 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 	local Primitives : { Primitive<DataType> } = Hierarchy.Primitives
 	local CurrentMaximumDistance : number = MaximumDistance or huge
 
-	local InverseDirection : vector = vector_create(
-		1.0 / (if abs(Direction.x) < EPSILON then EPSILON else Direction.x),
-		1.0 / (if abs(Direction.y) < EPSILON then EPSILON else Direction.y),
-		1.0 / (if abs(Direction.z) < EPSILON then EPSILON else Direction.z)
-	)
-
 	local HitData : DataType? = nil
 	local HitDistance : number = 0
 
@@ -692,34 +753,32 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 		StackPointer -= 1
 
 		local CurrentNode : Node = Nodes[NodeIndex]
+		local NodeHit : boolean = false
+		NodeHit = RaycastAxisAlignedBoundingBox(
+			CurrentNode.BoundingBoxMinimum,
+			CurrentNode.BoundingBoxMaximum,
+			Origin,
+			Direction,
+			CurrentMaximumDistance
+		)
 
-		local T1 : vector = (CurrentNode.BoundingBoxMinimum - Origin) * InverseDirection
-		local T2 : vector = (CurrentNode.BoundingBoxMaximum - Origin) * InverseDirection
-
-		local TNear : vector = vector_min(T1, T2)
-		local TFar : vector = vector_max(T1, T2)
-
-		local TEnter : number = max(TNear.x, TNear.y, TNear.z, 0)
-		local TExit : number = min(TFar.x, TFar.y, TFar.z, CurrentMaximumDistance)
-
-		if TEnter > TExit then
+		if not NodeHit then
 			continue
 		end
 
 		if CurrentNode.PrimitiveCount > 0 then
 			for Index : number = CurrentNode.StartIndex, CurrentNode.StartIndex + CurrentNode.PrimitiveCount - 1 do
 				local CurrentPrimitive : Primitive<DataType> = Primitives[Index]
+				local PrimitiveHit : boolean, PrimitiveTEnter : number =
+					RaycastAxisAlignedBoundingBox(
+						CurrentPrimitive.BoundingBox.Minimum,
+						CurrentPrimitive.BoundingBox.Maximum,
+						Origin,
+						Direction,
+						CurrentMaximumDistance
+					)
 
-				local PrimitiveT1 : vector = (CurrentPrimitive.BoundingBox.Minimum - Origin) * InverseDirection
-				local PrimitiveT2 : vector = (CurrentPrimitive.BoundingBox.Maximum - Origin) * InverseDirection
-
-				local PrimitiveTNear : vector = vector_min(PrimitiveT1, PrimitiveT2)
-				local PrimitiveTFar : vector = vector_max(PrimitiveT1, PrimitiveT2)
-
-				local PrimitiveTEnter : number = max(PrimitiveTNear.x, PrimitiveTNear.y, PrimitiveTNear.z, 0)
-				local PrimitiveTExit : number = min(PrimitiveTFar.x, PrimitiveTFar.y, PrimitiveTFar.z, CurrentMaximumDistance)
-
-				if PrimitiveTEnter <= PrimitiveTExit and PrimitiveTEnter < CurrentMaximumDistance then
+				if PrimitiveHit and PrimitiveTEnter < CurrentMaximumDistance then
 					CurrentMaximumDistance = PrimitiveTEnter
 					HitData = CurrentPrimitive.Data
 					HitDistance = PrimitiveTEnter
@@ -732,24 +791,35 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 			local LeftNode : Node = Nodes[LeftChildIndex]
 			local RightNode : Node = Nodes[RightChildIndex]
 
-			local LT1 : vector = (LeftNode.BoundingBoxMinimum - Origin) * InverseDirection
-			local LT2 : vector = (LeftNode.BoundingBoxMaximum - Origin) * InverseDirection
-			local LTNear : vector = vector_min(LT1, LT2)
-			local LeftTEnter : number = max(LTNear.x, LTNear.y, LTNear.z, 0)
+			local LeftHit : boolean, LeftTEnter : number = RaycastAxisAlignedBoundingBox(
+				LeftNode.BoundingBoxMinimum,
+				LeftNode.BoundingBoxMaximum,
+				Origin,
+				Direction,
+				CurrentMaximumDistance
+			)
+			local RightHit : boolean, RightTEnter : number = RaycastAxisAlignedBoundingBox(
+				RightNode.BoundingBoxMinimum,
+				RightNode.BoundingBoxMaximum,
+				Origin,
+				Direction,
+				CurrentMaximumDistance
+			)
 
-			local RT1 : vector = (RightNode.BoundingBoxMinimum - Origin) * InverseDirection
-			local RT2 : vector = (RightNode.BoundingBoxMaximum - Origin) * InverseDirection
-			local RTNear : vector = vector_min(RT1, RT2)
-			local RightTEnter : number = max(RTNear.x, RTNear.y, RTNear.z, 0)
-
-			if LeftTEnter < RightTEnter then
+			if LeftHit and RightHit and LeftTEnter < RightTEnter then
 				StackPointer += 1
 				TraversalStack[StackPointer] = RightChildIndex
 				StackPointer += 1
 				TraversalStack[StackPointer] = LeftChildIndex
-			else
+			elseif LeftHit and RightHit then
 				StackPointer += 1
 				TraversalStack[StackPointer] = LeftChildIndex
+				StackPointer += 1
+				TraversalStack[StackPointer] = RightChildIndex
+			elseif LeftHit then
+				StackPointer += 1
+				TraversalStack[StackPointer] = LeftChildIndex
+			elseif RightHit then
 				StackPointer += 1
 				TraversalStack[StackPointer] = RightChildIndex
 			end
@@ -783,12 +853,6 @@ function BoundingVolumeHierarchy.RaycastAll<DataType>(
 	local Primitives : { Primitive<DataType> } = Hierarchy.Primitives
 	local Limit : number = MaximumDistance or huge
 
-	local InverseDirection : vector = vector_create(
-		1.0 / (if abs(Direction.x) < EPSILON then EPSILON else Direction.x),
-		1.0 / (if abs(Direction.y) < EPSILON then EPSILON else Direction.y),
-		1.0 / (if abs(Direction.z) < EPSILON then EPSILON else Direction.z)
-	)
-
 	local StackPointer : number = 1
 	local RaycastAllTraversalStack : { number } = Hierarchy.RaycastAllTraversalStack
 	RaycastAllTraversalStack[1] = 1
@@ -798,34 +862,32 @@ function BoundingVolumeHierarchy.RaycastAll<DataType>(
 		StackPointer -= 1
 
 		local CurrentNode : Node = Nodes[NodeIndex]
+		local NodeHit : boolean = false
+		NodeHit = RaycastAxisAlignedBoundingBox(
+			CurrentNode.BoundingBoxMinimum,
+			CurrentNode.BoundingBoxMaximum,
+			Origin,
+			Direction,
+			Limit
+		)
 
-		local T1 : vector = (CurrentNode.BoundingBoxMinimum - Origin) * InverseDirection
-		local T2 : vector = (CurrentNode.BoundingBoxMaximum - Origin) * InverseDirection
-
-		local TNear : vector = vector_min(T1, T2)
-		local TFar : vector = vector_max(T1, T2)
-
-		local TEnter : number = max(TNear.x, TNear.y, TNear.z, 0)
-		local TExit : number = min(TFar.x, TFar.y, TFar.z, Limit)
-
-		if TEnter > TExit then
+		if not NodeHit then
 			continue
 		end
 
 		if CurrentNode.PrimitiveCount > 0 then
 			for Index : number = CurrentNode.StartIndex, CurrentNode.StartIndex + CurrentNode.PrimitiveCount - 1 do
 				local CurrentPrimitive : Primitive<DataType> = Primitives[Index]
+				local PrimitiveHit : boolean, PrimitiveTEnter : number =
+					RaycastAxisAlignedBoundingBox(
+						CurrentPrimitive.BoundingBox.Minimum,
+						CurrentPrimitive.BoundingBox.Maximum,
+						Origin,
+						Direction,
+						Limit
+					)
 
-				local PrimitiveT1 : vector = (CurrentPrimitive.BoundingBox.Minimum - Origin) * InverseDirection
-				local PrimitiveT2 : vector = (CurrentPrimitive.BoundingBox.Maximum - Origin) * InverseDirection
-
-				local PrimitiveTNear : vector = vector_min(PrimitiveT1, PrimitiveT2)
-				local PrimitiveTFar : vector = vector_max(PrimitiveT1, PrimitiveT2)
-
-				local PrimitiveTEnter : number = max(PrimitiveTNear.x, PrimitiveTNear.y, PrimitiveTNear.z, 0)
-				local PrimitiveTExit : number = min(PrimitiveTFar.x, PrimitiveTFar.y, PrimitiveTFar.z, Limit)
-
-				if PrimitiveTEnter <= PrimitiveTExit then
+				if PrimitiveHit then
 					ResultCount += 1
 					Results[ResultCount] = { Data = CurrentPrimitive.Data, Distance = PrimitiveTEnter }
 				end
