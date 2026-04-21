@@ -219,13 +219,28 @@ local function RandomizedSweepBroadPhaseRegression()
 	end
 end
 
-local function RandomizedGJKParityRegression()
+local function ConvexSolverCompatibilityRegression()
+	local SphereA = Collision.Shape.Sphere(CFrame.new(0, 0, 0), 2)
+	local SphereB = Collision.Shape.Sphere(CFrame.new(1, 0, 0), 2)
+
+	Assert(Collision.ConvexSolver == Collision.GJK, "legacy GJK export should alias ConvexSolver")
+	Assert(
+		Collision.TestConvexShapes(SphereA, SphereB) == Collision.TestConvexShapesWithGJK(SphereA, SphereB),
+		"legacy convex boolean alias should match the primary API"
+	)
+	Assert(
+		Collision.TestConvexShapesResult(SphereA, SphereB).Hit == Collision.TestConvexShapesWithGJKResult(SphereA, SphereB).Hit,
+		"legacy convex manifold alias should match the primary API"
+	)
+end
+
+local function RandomizedConvexParityRegression()
 	for _ = 1, 20 do
 		local SphereA = Collision.Shape.Sphere(CFrame.new(math.random(-5, 5), 0, 0), math.random(1, 3))
 		local SphereB = Collision.Shape.Sphere(CFrame.new(math.random(-5, 5), 0, 0), math.random(1, 3))
 		Assert(
-			Collision.TestSphereAgainstSphere(SphereA, SphereB) == Collision.TestConvexShapesWithGJK(SphereA, SphereB),
-			"sphere-sphere specialized test should match GJK"
+			Collision.TestSphereAgainstSphere(SphereA, SphereB) == Collision.TestConvexShapes(SphereA, SphereB),
+			"sphere-sphere specialized test should match the convex fallback"
 		)
 
 		local BoxA = Collision.Shape.Box(CFrame.new(math.random(-5, 5), 0, 0), Vector3.new(4, 4, 4))
@@ -234,15 +249,15 @@ local function RandomizedGJKParityRegression()
 			Vector3.new(4, 4, 4)
 		)
 		Assert(
-			Collision.TestBoxAgainstBox(BoxA, BoxB) == Collision.TestConvexShapesWithGJK(BoxA, BoxB),
-			"box-box specialized test should match GJK"
+			Collision.TestBoxAgainstBox(BoxA, BoxB) == Collision.TestConvexShapes(BoxA, BoxB),
+			"box-box specialized test should match the convex fallback"
 		)
 
 		local SphereShape = Collision.Shape.Sphere(CFrame.new(math.random(-5, 5), 0, 0), 2)
 		local BoxShape = Collision.Shape.Box(CFrame.new(math.random(-5, 5), 0, 0), Vector3.new(4, 4, 4))
 		Assert(
-			Collision.TestSphereAgainstBoxTyped(SphereShape, BoxShape) == Collision.TestConvexShapesWithGJK(SphereShape, BoxShape),
-			"sphere-box specialized test should match GJK"
+			Collision.TestSphereAgainstBoxTyped(SphereShape, BoxShape) == Collision.TestConvexShapes(SphereShape, BoxShape),
+			"sphere-box specialized test should match the convex fallback"
 		)
 	end
 end
@@ -252,8 +267,9 @@ local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "SpatialHashGridRegression", Run = SpatialHashGridRegression },
 	{ Name = "BoundingVolumeHierarchyAgreement", Run = BoundingVolumeHierarchyAgreement },
 	{ Name = "GenericShapeResultRegression", Run = GenericShapeResultRegression },
+	{ Name = "ConvexSolverCompatibilityRegression", Run = ConvexSolverCompatibilityRegression },
 	{ Name = "RandomizedSweepBroadPhaseRegression", Run = RandomizedSweepBroadPhaseRegression },
-	{ Name = "RandomizedGJKParityRegression", Run = RandomizedGJKParityRegression },
+	{ Name = "RandomizedConvexParityRegression", Run = RandomizedConvexParityRegression },
 }
 
 function Tests.RunAll() : TestReport

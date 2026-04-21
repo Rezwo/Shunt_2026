@@ -12,7 +12,7 @@
 	- Sweep and prune broad-phase
 	- Bounding Volume Hierarchy queries
 	- Raycasting (box, capsule, cylinder)
-	- Generic shape result queries backed by GJK/EPA
+	- Generic shape result queries backed by the convex fallback solver
 	- Penetration depth calculation
 	- Debug visualization
 ]]

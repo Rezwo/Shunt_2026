@@ -33,8 +33,11 @@ export type ReadonlyCapsule = {
 	Height : number,
 	Radius : number,
 	Position : Vector3,
+	PositionVec : vector,
 	PointA : Vector3,
+	PointAVec : vector,
 	PointB : Vector3,
+	PointBVec : vector,
 	BoundingRadius : number,
 }
 
@@ -43,8 +46,11 @@ export type CapsuleData = {
 	Height : number,
 	Radius : number,
 	Position : Vector3,
+	PositionVec : vector,
 	PointA : Vector3,
+	PointAVec : vector,
 	PointB : Vector3,
+	PointBVec : vector,
 	BoundingRadius : number,
 }
 
@@ -92,6 +98,9 @@ function Capsule.New(CoordinateFrame : CFrame, Height : number, Radius : number)
 	self.Position = CoordinateFrame.Position
 	self.PointA = PointA
 	self.PointB = PointB
+	self.PositionVec = ToNativeVector(self.Position)
+	self.PointAVec = ToNativeVector(PointA)
+	self.PointBVec = ToNativeVector(PointB)
 	self.BoundingRadius = Height * 0.5 + Radius
 
 	return self
@@ -134,6 +143,9 @@ function Capsule.FromPoints(PointA : Vector3, PointB : Vector3, Radius : number)
 	self.Position = Center
 	self.PointA = PointA
 	self.PointB = PointB
+	self.PositionVec = ToNativeVector(Center)
+	self.PointAVec = ToNativeVector(PointA)
+	self.PointBVec = ToNativeVector(PointB)
 	self.BoundingRadius = Height * 0.5 + Radius
 
 	return self
@@ -158,6 +170,9 @@ function Capsule:Update(CoordinateFrame : CFrame, Height : number?, Radius : num
 	self.Position = CoordinateFrame.Position
 	self.PointA = PointA
 	self.PointB = PointB
+	self.PositionVec = ToNativeVector(self.Position)
+	self.PointAVec = ToNativeVector(PointA)
+	self.PointBVec = ToNativeVector(PointB)
 	self.BoundingRadius = NewHeight * 0.5 + NewRadius
 end
 
@@ -168,6 +183,9 @@ function Capsule:UpdateCoordinateFrame(CoordinateFrame : CFrame)
 	self.Position = CoordinateFrame.Position
 	self.PointA = PointA
 	self.PointB = PointB
+	self.PositionVec = ToNativeVector(self.Position)
+	self.PointAVec = ToNativeVector(PointA)
+	self.PointBVec = ToNativeVector(PointB)
 end
 
 function Capsule:Clone() : Capsule
@@ -180,8 +198,11 @@ function Capsule:Snapshot() : ReadonlyCapsule
 		Height = self.Height,
 		Radius = self.Radius,
 		Position = self.Position,
+		PositionVec = self.PositionVec,
 		PointA = self.PointA,
+		PointAVec = self.PointAVec,
 		PointB = self.PointB,
+		PointBVec = self.PointBVec,
 		BoundingRadius = self.BoundingRadius,
 	}) :: any
 	return Snapshot

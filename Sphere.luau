@@ -4,6 +4,11 @@
 
 local min : (...number) -> number = math.min
 local table_freeze = table.freeze
+local vector_create : (number, number, number) -> vector = vector.create
+
+local function ToNativeVector(Value : Vector3) : vector
+	return vector_create(Value.X, Value.Y, Value.Z)
+end
 
 -- Readonly view of a Sphere: exposes data fields without mutation methods.
 -- Obtain via Sphere:Freeze().
@@ -11,6 +16,7 @@ export type ReadonlySphere = {
 	CoordinateFrame : CFrame,
 	Radius : number,
 	Position : Vector3,
+	PositionVec : vector,
 	BoundingRadius : number,
 }
 
@@ -18,6 +24,7 @@ export type SphereData = {
 	CoordinateFrame : CFrame,
 	Radius : number,
 	Position : Vector3,
+	PositionVec : vector,
 	BoundingRadius : number,
 }
 
@@ -49,6 +56,7 @@ function Sphere.New(CoordinateFrame : CFrame, Radius : number) : Sphere
 	Self.CoordinateFrame = CoordinateFrame
 	Self.Radius = Radius
 	Self.Position = CoordinateFrame.Position
+	Self.PositionVec = ToNativeVector(Self.Position)
 	Self.BoundingRadius = Radius
 	return Self
 end
@@ -68,12 +76,14 @@ function Sphere:Update(CoordinateFrame : CFrame, Radius : number?)
 	self.CoordinateFrame = CoordinateFrame
 	self.Radius = NewRadius
 	self.Position = CoordinateFrame.Position
+	self.PositionVec = ToNativeVector(self.Position)
 	self.BoundingRadius = NewRadius
 end
 
 function Sphere:UpdateCoordinateFrame(CoordinateFrame : CFrame)
 	self.CoordinateFrame = CoordinateFrame
 	self.Position = CoordinateFrame.Position
+	self.PositionVec = ToNativeVector(self.Position)
 end
 
 function Sphere:Clone() : Sphere
@@ -85,6 +95,7 @@ function Sphere:Snapshot() : ReadonlySphere
 		CoordinateFrame = self.CoordinateFrame,
 		Radius = self.Radius,
 		Position = self.Position,
+		PositionVec = self.PositionVec,
 		BoundingRadius = self.BoundingRadius,
 	}) :: any
 	return Snapshot

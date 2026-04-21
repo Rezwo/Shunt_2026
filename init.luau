@@ -15,7 +15,7 @@ local TypeGuards = require(script.TypeGuards)
 local CollisionResult = require(script.CollisionResult)
 local PriorityQueue = require(script.PriorityQueue)
 local SweepAndPrune = require(script.SweepAndPrune)
-local GJK = require(script.GJK)
+local ConvexSolver = require(script.ConvexSolver)
 local Debug = require(script.Debug)
 
 local sqrt : (number) -> number = math.sqrt
@@ -60,38 +60,38 @@ local function DistanceSquaredBetweenPoints(PointA : Vector3, PointB : Vector3) 
 	return vector_dot(Difference, Difference)
 end
 
-local function GetBoxSupportFunction(TargetBox : Box.Box) : GJK.SupportFunction
+local function GetBoxSupportFunction(TargetBox : Box.Box) : ConvexSolver.SupportFunction
 	local HalfSize : Vector3 = TargetBox.HalfSize
-	return GJK.SupportBox(
+	return ConvexSolver.SupportBox(
 		TargetBox.PositionVec,
 		TargetBox.XAxis, TargetBox.YAxis, TargetBox.ZAxis,
 		HalfSize.X, HalfSize.Y, HalfSize.Z
 	)
 end
 
-local function GetCapsuleSupportFunction(TargetCapsule : Capsule.Capsule) : GJK.SupportFunction
-	return GJK.SupportCapsule(
-		ToNativeVector(TargetCapsule.PointA),
-		ToNativeVector(TargetCapsule.PointB),
+local function GetCapsuleSupportFunction(TargetCapsule : Capsule.Capsule) : ConvexSolver.SupportFunction
+	return ConvexSolver.SupportCapsule(
+		TargetCapsule.PointAVec,
+		TargetCapsule.PointBVec,
 		TargetCapsule.Radius
 	)
 end
 
-local function GetCylinderSupportFunction(TargetCylinder : Cylinder.Cylinder) : GJK.SupportFunction
-	return GJK.SupportCylinder(
-		ToNativeVector(TargetCylinder.PointA),
-		ToNativeVector(TargetCylinder.PointB),
-		ToNativeVector(TargetCylinder.AxisDirection),
+local function GetCylinderSupportFunction(TargetCylinder : Cylinder.Cylinder) : ConvexSolver.SupportFunction
+	return ConvexSolver.SupportCylinder(
+		TargetCylinder.PointAVec,
+		TargetCylinder.PointBVec,
+		TargetCylinder.AxisDirectionVec,
 		TargetCylinder.Height,
 		TargetCylinder.Radius
 	)
 end
 
-local function GetSphereSupportFunction(TargetSphere : Sphere.Sphere) : GJK.SupportFunction
-	return GJK.SupportSphere(ToNativeVector(TargetSphere.Position), TargetSphere.Radius)
+local function GetSphereSupportFunction(TargetSphere : Sphere.Sphere) : ConvexSolver.SupportFunction
+	return ConvexSolver.SupportSphere(TargetSphere.PositionVec, TargetSphere.Radius)
 end
 
-local function GetSupportFunctionForShape(TargetShape : ShapeModule.Shape) : GJK.SupportFunction
+local function GetConvexSupportFunctionForShape(TargetShape : ShapeModule.Shape) : ConvexSolver.SupportFunction
 	if TargetShape.Kind == "Box" then
 		return GetBoxSupportFunction(TargetShape)
 	elseif TargetShape.Kind == "Capsule" then
@@ -112,13 +112,16 @@ local function OrientNormalFromAToB(Normal : vector, CenterA : Vector3, CenterB 
 	return Normal
 end
 
-local function ResultFromConvexPairWithGJK(
-	SupportA : GJK.SupportFunction,
-	SupportB : GJK.SupportFunction,
+local function ResultFromConvexPrimitivePair(
+	KindA : ConvexSolver.PrimitiveKind,
+	PrimitiveA : any,
+	KindB : ConvexSolver.PrimitiveKind,
+	PrimitiveB : any,
 	CenterA : Vector3,
 	CenterB : Vector3
 ) : CollisionResult.CollisionResult
-	local Hit : boolean, Manifold : GJK.EPAResult? = GJK.TestWithManifold(SupportA, SupportB)
+	local Hit : boolean, Manifold : ConvexSolver.ManifoldResult? =
+		ConvexSolver.TestPrimitivesWithManifold(KindA, PrimitiveA, KindB, PrimitiveB)
 	if not Hit or Manifold == nil then
 		return CollisionResult.Miss()
 	end
@@ -174,10 +177,14 @@ export type CollisionResult = CollisionResult.CollisionResult
 export type ShapeRaycastResult = CollisionResult.ShapeRaycastResult
 export type PriorityQueue<T> = PriorityQueue.PriorityQueue<T>
 export type SweepAndPrune<DataType> = SweepAndPrune.SweepAndPrune<DataType>
-export type GJKSupportFunction = GJK.SupportFunction
-export type GJKSupportPoint = GJK.SupportPoint
-export type GJKResult = GJK.GJKResult
-export type GJKEPAResult = GJK.EPAResult
+export type ConvexSupportFunction = ConvexSolver.SupportFunction
+export type ConvexSupportPoint = ConvexSolver.SupportPoint
+export type ConvexIntersectionResult = ConvexSolver.IntersectionResult
+export type ConvexManifoldResult = ConvexSolver.ManifoldResult
+export type GJKSupportFunction = ConvexSupportFunction
+export type GJKSupportPoint = ConvexSupportPoint
+export type GJKResult = ConvexIntersectionResult
+export type GJKEPAResult = ConvexManifoldResult
 
 local Collision = {}
 
@@ -194,22 +201,31 @@ Collision.TypeGuards = TypeGuards
 Collision.CollisionResult = CollisionResult
 Collision.PriorityQueue = PriorityQueue
 Collision.SweepAndPrune = SweepAndPrune
-Collision.GJK = GJK
+Collision.ConvexSolver = ConvexSolver
+Collision.GJK = ConvexSolver
 Collision.Debug = Debug
-Collision.GetSupportFunctionForShape = GetSupportFunctionForShape
+Collision.GetConvexSupportFunction = GetConvexSupportFunctionForShape
+Collision.GetConvexSupportFunctionForShape = GetConvexSupportFunctionForShape
+Collision.GetSupportFunctionForShape = GetConvexSupportFunctionForShape
 
-function Collision.TestConvexShapesWithGJK(ShapeA : ShapeModule.Shape, ShapeB : ShapeModule.Shape) : boolean
-	return GJK.Test(GetSupportFunctionForShape(ShapeA), GetSupportFunctionForShape(ShapeB))
+function Collision.TestConvexShapes(ShapeA : ShapeModule.Shape, ShapeB : ShapeModule.Shape) : boolean
+	return ConvexSolver.TestPrimitives(ShapeA.Kind, ShapeA, ShapeB.Kind, ShapeB)
 end
 
-function Collision.TestConvexShapesWithGJKResult(ShapeA : ShapeModule.Shape, ShapeB : ShapeModule.Shape) : CollisionResult
-	return ResultFromConvexPairWithGJK(
-		GetSupportFunctionForShape(ShapeA),
-		GetSupportFunctionForShape(ShapeB),
+function Collision.TestConvexShapesResult(ShapeA : ShapeModule.Shape, ShapeB : ShapeModule.Shape) : CollisionResult
+	return ResultFromConvexPrimitivePair(
+		ShapeA.Kind,
+		ShapeA,
+		ShapeB.Kind,
+		ShapeB,
 		ShapeA.Position,
 		ShapeB.Position
 	)
 end
+
+Collision.TestConvexShapesWithGJK = Collision.TestConvexShapes
+Collision.TestConvexShapesWithGJKResult = Collision.TestConvexShapesResult
+Collision.TestConvexShapesWithManifold = Collision.TestConvexShapesResult
 
 function Collision.TestShapeAgainstShape(ShapeA : ShapeModule.Shape, ShapeB : ShapeModule.Shape) : boolean
 	return ShapeModule.TestShapeAgainstShape(ShapeA, ShapeB)
@@ -410,10 +426,7 @@ function Collision.TestCapsuleAgainstBox(TargetCapsule : Capsule, TargetBox : Bo
 		return false
 	end
 
-	return GJK.Test(
-		GetCapsuleSupportFunction(TargetCapsule),
-		GetBoxSupportFunction(TargetBox)
-	)
+	return ConvexSolver.TestPrimitives("Capsule", TargetCapsule, "Box", TargetBox)
 end
 
 function Collision.TestCylinderAgainstCylinder(CylinderA : Cylinder, CylinderB : Cylinder) : boolean
@@ -422,10 +435,7 @@ function Collision.TestCylinderAgainstCylinder(CylinderA : Cylinder, CylinderB :
 		return false
 	end
 
-	return GJK.Test(
-		GetCylinderSupportFunction(CylinderA),
-		GetCylinderSupportFunction(CylinderB)
-	)
+	return ConvexSolver.TestPrimitives("Cylinder", CylinderA, "Cylinder", CylinderB)
 end
 
 function Collision.TestCylinderAgainstCapsule(TargetCylinder : Cylinder, TargetCapsule : Capsule) : boolean
@@ -434,10 +444,7 @@ function Collision.TestCylinderAgainstCapsule(TargetCylinder : Cylinder, TargetC
 		return false
 	end
 
-	return GJK.Test(
-		GetCylinderSupportFunction(TargetCylinder),
-		GetCapsuleSupportFunction(TargetCapsule)
-	)
+	return ConvexSolver.TestPrimitives("Cylinder", TargetCylinder, "Capsule", TargetCapsule)
 end
 
 function Collision.TestCylinderAgainstSphere(TargetCylinder : Cylinder, SphereCenter : Vector3, SphereRadius : number) : boolean
@@ -460,19 +467,18 @@ function Collision.TestCylinderAgainstBox(TargetCylinder : Cylinder, TargetBox :
 		return false
 	end
 
-	return GJK.Test(
-		GetCylinderSupportFunction(TargetCylinder),
-		GetBoxSupportFunction(TargetBox)
-	)
+	return ConvexSolver.TestPrimitives("Cylinder", TargetCylinder, "Box", TargetBox)
 end
 
 function Collision.TestCylinderAgainstCylinderWithPenetration(
 	CylinderA : Cylinder,
 	CylinderB : Cylinder
 ) : (boolean, number, Vector3?, Vector3, Vector3)
-	local ResultData : CollisionResult = ResultFromConvexPairWithGJK(
-		GetCylinderSupportFunction(CylinderA),
-		GetCylinderSupportFunction(CylinderB),
+	local ResultData : CollisionResult = ResultFromConvexPrimitivePair(
+		"Cylinder",
+		CylinderA,
+		"Cylinder",
+		CylinderB,
 		CylinderA.Position,
 		CylinderB.Position
 	)
@@ -966,9 +972,11 @@ function Collision.TestSphereAgainstSphereResult(SphereA : Sphere, SphereB : Sph
 end
 
 function Collision.TestBoxAgainstBoxResult(BoxA : Box, BoxB : Box) : CollisionResult
-	return ResultFromConvexPairWithGJK(
-		GetBoxSupportFunction(BoxA),
-		GetBoxSupportFunction(BoxB),
+	return ResultFromConvexPrimitivePair(
+		"Box",
+		BoxA,
+		"Box",
+		BoxB,
 		BoxA.Position,
 		BoxB.Position
 	)
@@ -984,9 +992,11 @@ function Collision.TestCapsuleAgainstCapsuleResult(CapsuleA : Capsule, CapsuleB 
 end
 
 function Collision.TestSphereAgainstBoxResult(TargetSphere : Sphere, TargetBox : Box) : CollisionResult
-	return ResultFromConvexPairWithGJK(
-		GetSphereSupportFunction(TargetSphere),
-		GetBoxSupportFunction(TargetBox),
+	return ResultFromConvexPrimitivePair(
+		"Sphere",
+		TargetSphere,
+		"Box",
+		TargetBox,
 		TargetSphere.Position,
 		TargetBox.Position
 	)
@@ -997,9 +1007,11 @@ function Collision.TestBoxAgainstSphereResult(TargetBox : Box, TargetSphere : Sp
 end
 
 function Collision.TestSphereAgainstCapsuleResult(TargetSphere : Sphere, TargetCapsule : Capsule) : CollisionResult
-	return ResultFromConvexPairWithGJK(
-		GetSphereSupportFunction(TargetSphere),
-		GetCapsuleSupportFunction(TargetCapsule),
+	return ResultFromConvexPrimitivePair(
+		"Sphere",
+		TargetSphere,
+		"Capsule",
+		TargetCapsule,
 		TargetSphere.Position,
 		TargetCapsule.Position
 	)
@@ -1010,9 +1022,11 @@ function Collision.TestCapsuleAgainstSphereResult(TargetCapsule : Capsule, Targe
 end
 
 function Collision.TestCapsuleAgainstBoxResult(TargetCapsule : Capsule, TargetBox : Box) : CollisionResult
-	return ResultFromConvexPairWithGJK(
-		GetCapsuleSupportFunction(TargetCapsule),
-		GetBoxSupportFunction(TargetBox),
+	return ResultFromConvexPrimitivePair(
+		"Capsule",
+		TargetCapsule,
+		"Box",
+		TargetBox,
 		TargetCapsule.Position,
 		TargetBox.Position
 	)
@@ -1023,9 +1037,11 @@ function Collision.TestBoxAgainstCapsuleResult(TargetBox : Box, TargetCapsule : 
 end
 
 function Collision.TestCylinderAgainstCapsuleResult(TargetCylinder : Cylinder, TargetCapsule : Capsule) : CollisionResult
-	return ResultFromConvexPairWithGJK(
-		GetCylinderSupportFunction(TargetCylinder),
-		GetCapsuleSupportFunction(TargetCapsule),
+	return ResultFromConvexPrimitivePair(
+		"Cylinder",
+		TargetCylinder,
+		"Capsule",
+		TargetCapsule,
 		TargetCylinder.Position,
 		TargetCapsule.Position
 	)
@@ -1036,9 +1052,11 @@ function Collision.TestCapsuleAgainstCylinderResult(TargetCapsule : Capsule, Tar
 end
 
 function Collision.TestSphereAgainstCylinderResult(TargetSphere : Sphere, TargetCylinder : Cylinder) : CollisionResult
-	return ResultFromConvexPairWithGJK(
-		GetSphereSupportFunction(TargetSphere),
-		GetCylinderSupportFunction(TargetCylinder),
+	return ResultFromConvexPrimitivePair(
+		"Sphere",
+		TargetSphere,
+		"Cylinder",
+		TargetCylinder,
 		TargetSphere.Position,
 		TargetCylinder.Position
 	)
@@ -1049,9 +1067,11 @@ function Collision.TestCylinderAgainstSphereResult(TargetCylinder : Cylinder, Ta
 end
 
 function Collision.TestCylinderAgainstBoxResult(TargetCylinder : Cylinder, TargetBox : Box) : CollisionResult
-	return ResultFromConvexPairWithGJK(
-		GetCylinderSupportFunction(TargetCylinder),
-		GetBoxSupportFunction(TargetBox),
+	return ResultFromConvexPrimitivePair(
+		"Cylinder",
+		TargetCylinder,
+		"Box",
+		TargetBox,
 		TargetCylinder.Position,
 		TargetBox.Position
 	)
@@ -1062,9 +1082,11 @@ function Collision.TestBoxAgainstCylinderResult(TargetBox : Box, TargetCylinder 
 end
 
 function Collision.TestCylinderAgainstCylinderResult(CylinderA : Cylinder, CylinderB : Cylinder) : CollisionResult
-	return ResultFromConvexPairWithGJK(
-		GetCylinderSupportFunction(CylinderA),
-		GetCylinderSupportFunction(CylinderB),
+	return ResultFromConvexPrimitivePair(
+		"Cylinder",
+		CylinderA,
+		"Cylinder",
+		CylinderB,
 		CylinderA.Position,
 		CylinderB.Position
 	)

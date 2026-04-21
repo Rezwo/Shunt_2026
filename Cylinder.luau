@@ -34,9 +34,13 @@ export type ReadonlyCylinder = {
 	Height : number,
 	Radius : number,
 	Position : Vector3,
+	PositionVec : vector,
 	PointA : Vector3,
+	PointAVec : vector,
 	PointB : Vector3,
+	PointBVec : vector,
 	AxisDirection : Vector3,
+	AxisDirectionVec : vector,
 	BoundingRadius : number,
 }
 
@@ -45,9 +49,13 @@ export type CylinderData = {
 	Height : number,
 	Radius : number,
 	Position : Vector3,
+	PositionVec : vector,
 	PointA : Vector3,
+	PointAVec : vector,
 	PointB : Vector3,
+	PointBVec : vector,
 	AxisDirection : Vector3,
+	AxisDirectionVec : vector,
 	BoundingRadius : number,
 }
 
@@ -97,6 +105,10 @@ function Cylinder.New(CoordinateFrame : CFrame, Height : number, Radius : number
 	self.PointA = PointA
 	self.PointB = PointB
 	self.AxisDirection = AxisDirection
+	self.PositionVec = ToNativeVector(self.Position)
+	self.PointAVec = ToNativeVector(PointA)
+	self.PointBVec = ToNativeVector(PointB)
+	self.AxisDirectionVec = ToNativeVector(AxisDirection)
 	local HalfHeight : number = Height * 0.5
 	self.BoundingRadius = sqrt(HalfHeight * HalfHeight + Radius * Radius)
 
@@ -139,6 +151,10 @@ function Cylinder.FromPoints(PointA : Vector3, PointB : Vector3, Radius : number
 	self.PointA = PointA
 	self.PointB = PointB
 	self.AxisDirection = AxisDirection
+	self.PositionVec = ToNativeVector(Center)
+	self.PointAVec = ToNativeVector(PointA)
+	self.PointBVec = ToNativeVector(PointB)
+	self.AxisDirectionVec = ToNativeVector(AxisDirection)
 	local HalfHeight : number = Height * 0.5
 	self.BoundingRadius = sqrt(HalfHeight * HalfHeight + Radius * Radius)
 
@@ -165,6 +181,10 @@ function Cylinder:Update(CoordinateFrame : CFrame, Height : number?, Radius : nu
 	self.PointA = PointA
 	self.PointB = PointB
 	self.AxisDirection = AxisDirection
+	self.PositionVec = ToNativeVector(self.Position)
+	self.PointAVec = ToNativeVector(PointA)
+	self.PointBVec = ToNativeVector(PointB)
+	self.AxisDirectionVec = ToNativeVector(AxisDirection)
 	local HalfHeight : number = NewHeight * 0.5
 	self.BoundingRadius = sqrt(HalfHeight * HalfHeight + NewRadius * NewRadius)
 end
@@ -177,6 +197,10 @@ function Cylinder:UpdateCoordinateFrame(CoordinateFrame : CFrame)
 	self.PointA = PointA
 	self.PointB = PointB
 	self.AxisDirection = AxisDirection
+	self.PositionVec = ToNativeVector(self.Position)
+	self.PointAVec = ToNativeVector(PointA)
+	self.PointBVec = ToNativeVector(PointB)
+	self.AxisDirectionVec = ToNativeVector(AxisDirection)
 end
 
 function Cylinder:Clone() : Cylinder
@@ -189,9 +213,13 @@ function Cylinder:Snapshot() : ReadonlyCylinder
 		Height = self.Height,
 		Radius = self.Radius,
 		Position = self.Position,
+		PositionVec = self.PositionVec,
 		PointA = self.PointA,
+		PointAVec = self.PointAVec,
 		PointB = self.PointB,
+		PointBVec = self.PointBVec,
 		AxisDirection = self.AxisDirection,
+		AxisDirectionVec = self.AxisDirectionVec,
 		BoundingRadius = self.BoundingRadius,
 	}) :: any
 	return Snapshot

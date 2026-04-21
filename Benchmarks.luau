@@ -104,8 +104,12 @@ function Benchmarks.RunAll() : BenchmarkReport
 		Collision.RaycastAgainstBoundingVolumeHierarchy(Hierarchy, RayOrigin, RayDirection, 100)
 	end)
 
-	Results[#Results + 1] = Measure("ShapeResultGJKFallback", 3000, function()
+	Results[#Results + 1] = Measure("ShapeResultConvexFallback", 3000, function()
 		Collision.TestShapeAgainstShapeResult(ShapeBox, ShapeCylinder)
+	end)
+
+	Results[#Results + 1] = Measure("CylinderCylinderBoolean", 3000, function()
+		Collision.TestCylinderAgainstCylinder(CylinderA, CylinderB)
 	end)
 
 	Results[#Results + 1] = Measure("CylinderCylinderResult", 3000, function()
