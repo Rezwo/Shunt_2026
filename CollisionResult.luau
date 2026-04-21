@@ -2,6 +2,8 @@
 --!optimize 2
 --!native
 
+local table_freeze = table.freeze
+
 export type CollisionResult = {
 	Hit : boolean,
 	Depth : number?,
@@ -23,10 +25,12 @@ type CollisionResultImplementation = {
 
 local CollisionResult : CollisionResultImplementation = {} :: CollisionResultImplementation
 
+local MISS : CollisionResult = table_freeze({
+	Hit = false,
+}) :: any
+
 function CollisionResult.Miss() : CollisionResult
-	return {
-		Hit = false,
-	}
+	return MISS
 end
 
 function CollisionResult.FromHit(

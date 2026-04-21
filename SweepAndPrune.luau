@@ -109,20 +109,28 @@ local function RefreshAxisPositions(Endpoints : { Endpoint })
 	end
 end
 
-local function SortAxis(Endpoints : { Endpoint })
-	for Index : number = 2, #Endpoints do
-		local Current : Endpoint = Endpoints[Index]
-		local Position : number = Index - 1
+local function AdjustEndpointPosition(Endpoints : { Endpoint }, Current : Endpoint)
+	local Position : number = Current.AxisPosition
 
-		while Position >= 1 and EndpointLessThan(Current, Endpoints[Position]) do
-			Endpoints[Position + 1] = Endpoints[Position]
-			Position -= 1
-		end
-
-		Endpoints[Position + 1] = Current
+	-- Move left while Current should be earlier.
+	while Position > 1 and EndpointLessThan(Current, Endpoints[Position - 1]) do
+		local Other : Endpoint = Endpoints[Position - 1]
+		Endpoints[Position] = Other
+		Endpoints[Position - 1] = Current
+		Other.AxisPosition = Position
+		Position -= 1
+		Current.AxisPosition = Position
 	end
 
-	RefreshAxisPositions(Endpoints)
+	-- Move right while Current should be later.
+	while Position < #Endpoints and EndpointLessThan(Endpoints[Position + 1], Current) do
+		local Other : Endpoint = Endpoints[Position + 1]
+		Endpoints[Position] = Other
+		Endpoints[Position + 1] = Current
+		Other.AxisPosition = Position
+		Position += 1
+		Current.AxisPosition = Position
+	end
 end
 
 local function CheckAxisOverlap<RecordType>(RecordA : Record<RecordType>, RecordB : Record<RecordType>, Axis : number) : boolean
@@ -179,6 +187,12 @@ function SweepAndPrune.New<DataType>() : SweepAndPrune<DataType>
 end
 
 function SweepAndPrune:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
+	if self.Records[Data] ~= nil then
+		-- Treat duplicate inserts as an update to avoid leaking endpoints/pairs.
+		self:Update(Data, SourceBox)
+		return
+	end
+
 	local FreeIds : { number } = self.FreeIds
 	local FreeCount : number = #FreeIds
 
@@ -224,8 +238,12 @@ function SweepAndPrune:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
 
 		local Endpoints : { Endpoint } = self.Axes[Axis]
 		table_insert(Endpoints, MinEndpoint)
+		MinEndpoint.AxisPosition = #Endpoints
+		AdjustEndpointPosition(Endpoints, MinEndpoint)
+
 		table_insert(Endpoints, MaxEndpoint)
-		SortAxis(Endpoints)
+		MaxEndpoint.AxisPosition = #Endpoints
+		AdjustEndpointPosition(Endpoints, MaxEndpoint)
 	end
 
 	self.Records[Data] = NewRecord
@@ -275,7 +293,10 @@ function SweepAndPrune:Update<DataType>(Data : DataType, NewBox : Box.Box)
 		local MinValue : number, MaxValue : number = GetAxisMinMax(NewBox, Axis)
 		TargetRecord.MinEndpoints[Axis].Value = MinValue
 		TargetRecord.MaxEndpoints[Axis].Value = MaxValue
-		SortAxis(self.Axes[Axis])
+
+		local Endpoints : { Endpoint } = self.Axes[Axis]
+		AdjustEndpointPosition(Endpoints, TargetRecord.MinEndpoints[Axis])
+		AdjustEndpointPosition(Endpoints, TargetRecord.MaxEndpoints[Axis])
 	end
 
 	RebuildPairs(self)

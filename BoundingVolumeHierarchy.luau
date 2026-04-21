@@ -12,7 +12,6 @@ local max : (...number) -> number = math.max
 local huge : number = math.huge
 
 local table_create = table.create
-local table_insert : <T>(t: {T}, v: T) -> () = table.insert
 local table_sort : <T>(t: {T}, comp: (T, T) -> boolean) -> () = table.sort :: any
 
 local vector_dot : (vector, vector) -> number = vector.dot
@@ -454,6 +453,7 @@ function BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox<DataType>(
 	QueryMaximum : vector
 ) : { DataType }
 	local Results : { DataType } = table_create(32) :: { DataType }
+	local ResultCount : number = 0
 
 	if Hierarchy.NodeCount == 0 then
 		return Results
@@ -486,7 +486,8 @@ function BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox<DataType>(
 					CurrentPrimitive.BoundingBox.Minimum, CurrentPrimitive.BoundingBox.Maximum,
 					QueryMinimum, QueryMaximum
 					) then
-					table_insert(Results, CurrentPrimitive.Data)
+					ResultCount += 1
+					Results[ResultCount] = CurrentPrimitive.Data
 				end
 			end
 		else
@@ -506,6 +507,7 @@ function BoundingVolumeHierarchy.QuerySphere<DataType>(
 	Radius : number
 ) : { DataType }
 	local Results : { DataType } = table_create(32) :: { DataType }
+	local ResultCount : number = 0
 
 	if Hierarchy.NodeCount == 0 then
 		return Results
@@ -547,7 +549,8 @@ function BoundingVolumeHierarchy.QuerySphere<DataType>(
 				local PrimitiveDistanceSquared : number = vector_dot(PrimitiveDifference, PrimitiveDifference)
 
 				if PrimitiveDistanceSquared <= RadiusSquared then
-					table_insert(Results, CurrentPrimitive.Data)
+					ResultCount += 1
+					Results[ResultCount] = CurrentPrimitive.Data
 				end
 			end
 		else
@@ -566,6 +569,7 @@ function BoundingVolumeHierarchy.QueryPoint<DataType>(
 	Point : vector
 ) : { DataType }
 	local Results : { DataType } = table_create(8) :: { DataType }
+	local ResultCount : number = 0
 
 	if Hierarchy.NodeCount == 0 then
 		return Results
@@ -598,7 +602,8 @@ function BoundingVolumeHierarchy.QueryPoint<DataType>(
 					and Point.y >= CurrentPrimitive.BoundingBox.Minimum.y and Point.y <= CurrentPrimitive.BoundingBox.Maximum.y
 					and Point.z >= CurrentPrimitive.BoundingBox.Minimum.z and Point.z <= CurrentPrimitive.BoundingBox.Maximum.z
 				then
-					table_insert(Results, CurrentPrimitive.Data)
+					ResultCount += 1
+					Results[ResultCount] = CurrentPrimitive.Data
 				end
 			end
 		else
@@ -622,6 +627,9 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 	if Hierarchy.NodeCount == 0 then
 		return nil
 	end
+	if vector_dot(Direction, Direction) <= 1e-12 then
+		return nil
+	end
 
 	local Nodes : { Node } = Hierarchy.Nodes
 	local Primitives : { Primitive<DataType> } = Hierarchy.Primitives
@@ -633,7 +641,8 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 		1.0 / (if abs(Direction.z) < EPSILON then EPSILON else Direction.z)
 	)
 
-	local Result : RaycastHit<DataType>? = nil
+	local HitData : DataType? = nil
+	local HitDistance : number = 0
 
 	local StackPointer : number = 1
 	local TraversalStack : { number } = Hierarchy.TraversalStack
@@ -673,7 +682,8 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 
 				if PrimitiveTEnter <= PrimitiveTExit and PrimitiveTEnter < CurrentMaximumDistance then
 					CurrentMaximumDistance = PrimitiveTEnter
-					Result = { Data = CurrentPrimitive.Data, Distance = PrimitiveTEnter }
+					HitData = CurrentPrimitive.Data
+					HitDistance = PrimitiveTEnter
 				end
 			end
 		else
@@ -707,7 +717,11 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 		end
 	end
 
-	return Result
+	if HitData == nil then
+		return nil
+	end
+
+	return { Data = HitData, Distance = HitDistance }
 end
 
 function BoundingVolumeHierarchy.RaycastAll<DataType>(
@@ -717,8 +731,12 @@ function BoundingVolumeHierarchy.RaycastAll<DataType>(
 	MaximumDistance : number?
 ) : { RaycastHit<DataType> }
 	local Results : { RaycastHit<DataType> } = table_create(32) :: { RaycastHit<DataType> }
+	local ResultCount : number = 0
 
 	if Hierarchy.NodeCount == 0 then
+		return Results
+	end
+	if vector_dot(Direction, Direction) <= 1e-12 then
 		return Results
 	end
 
@@ -769,7 +787,8 @@ function BoundingVolumeHierarchy.RaycastAll<DataType>(
 				local PrimitiveTExit : number = min(PrimitiveTFar.x, PrimitiveTFar.y, PrimitiveTFar.z, Limit)
 
 				if PrimitiveTEnter <= PrimitiveTExit then
-					table_insert(Results, { Data = CurrentPrimitive.Data, Distance = PrimitiveTEnter })
+					ResultCount += 1
+					Results[ResultCount] = { Data = CurrentPrimitive.Data, Distance = PrimitiveTEnter }
 				end
 			end
 		else

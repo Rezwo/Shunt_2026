@@ -394,13 +394,16 @@ local function SpatialHashGridExample() : ()
 
 	print(`Grid cell count: {Grid:GetCellCount()}`)
 
+	local CellCandidates : { string } = Grid:QueryBroad(BoxA)
+	print(`Cell candidates (QueryBroad): {table.concat(CellCandidates, ", ")}`)
+
 	local NearbyObjects : { string } = Grid:Query(BoxA)
-	print(`Nearby objects (broad-phase): {table.concat(NearbyObjects, ", ")}`)
+	print(`AABB-filtered candidates (Query): {table.concat(NearbyObjects, ", ")}`)
 
 	local CollidingObjects : { string } = Grid:QueryExact(BoxA)
-	print(`Colliding objects (exact): {table.concat(CollidingObjects, ", ")}`)
+	print(`Colliding objects (QueryExact): {table.concat(CollidingObjects, ", ")}`)
 
-	local HasNearby : boolean = #NearbyObjects > 1
+	local HasNearby : boolean = #CellCandidates > 1
 	Debug.DrawBox(BoxA, Color3.fromRGB(0, 162, 255))
 	Debug.DrawBox(BoxB, if HasNearby then Color3.fromRGB(255, 255, 0) else NOT_COLLIDING_COLOR)
 	Debug.DrawBox(BoxC, NOT_COLLIDING_COLOR)

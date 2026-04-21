@@ -29,7 +29,6 @@ local sin : (number) -> number = math.sin
 local pi : number = math.pi
 
 local table_create = table.create
-local table_insert : <T>(t: {T}, v: T) -> () = table.insert
 
 local vector_dot : (vector, vector) -> number = vector.dot
 local vector_cross : (vector, vector) -> vector = vector.cross
@@ -106,8 +105,14 @@ local function GetConvexSupportFunctionForShape(TargetShape : ShapeModule.Shape)
 end
 
 local function OrientNormalFromAToB(Normal : vector, CenterA : Vector3, CenterB : Vector3) : vector
-	local DirectionAToB : vector = ToNativeVector(CenterB - CenterA)
-	if vector_dot(DirectionAToB, DirectionAToB) > 0 and vector_dot(Normal, DirectionAToB) < 0 then
+	local DX : number = CenterB.X - CenterA.X
+	local DY : number = CenterB.Y - CenterA.Y
+	local DZ : number = CenterB.Z - CenterA.Z
+
+	local DistSq : number = DX * DX + DY * DY + DZ * DZ
+	local Dot : number = Normal.x * DX + Normal.y * DY + Normal.z * DZ
+
+	if DistSq > 0 and Dot < 0 then
 		return -Normal
 	end
 
@@ -288,7 +293,7 @@ end
 
 function Collision.TestPointInsideBox(Point : Vector3, TargetBox : Box) : boolean
 	local LocalPoint : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, Point)
-	local HalfSize : Vector3 = TargetBox.Size * 0.5
+	local HalfSize : Vector3 = TargetBox.HalfSize
 
 	return abs(LocalPoint.X) <= HalfSize.X
 		and abs(LocalPoint.Y) <= HalfSize.Y
@@ -297,7 +302,7 @@ end
 
 function Collision.TestSphereAgainstBox(Center : Vector3, Radius : number, TargetBox : Box) : boolean
 	local LocalPoint : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, Center)
-	local HalfSize : Vector3 = TargetBox.Size * 0.5
+	local HalfSize : Vector3 = TargetBox.HalfSize
 
 	local ClosestX : number = clamp(LocalPoint.X, -HalfSize.X, HalfSize.X)
 	local ClosestY : number = clamp(LocalPoint.Y, -HalfSize.Y, HalfSize.Y)
@@ -314,12 +319,18 @@ end
 function Collision.RaycastAgainstBox(Origin : Vector3, Direction : Vector3, TargetBox : Box) : number?
 	local LocalOrigin : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, Origin)
 	local LocalDirection : Vector3 = VectorToObjectSpace(TargetBox.CoordinateFrame, Direction)
-	local HalfSize : Vector3 = TargetBox.Size * 0.5
+	local HalfSize : Vector3 = TargetBox.HalfSize
 
 	local TMinimum : number = -huge
 	local TMaximum : number = huge
 
 	local Epsilon : number = 1e-8
+	local DirectionMagSq : number = LocalDirection.X * LocalDirection.X
+		+ LocalDirection.Y * LocalDirection.Y
+		+ LocalDirection.Z * LocalDirection.Z
+	if DirectionMagSq <= Epsilon * Epsilon then
+		return nil
+	end
 
 	if abs(LocalDirection.X) < Epsilon then
 		if LocalOrigin.X < -HalfSize.X or LocalOrigin.X > HalfSize.X then
@@ -520,13 +531,18 @@ function Collision.RaycastAgainstCapsule(
 	local SegmentB : Vector3 = TargetCapsule.PointB
 	local Radius : number = TargetCapsule.Radius
 
+	local DirVec : vector = ToNativeVector(Direction)
+	local DirMagSq : number = vector_dot(DirVec, DirVec)
+	if DirMagSq <= 1e-12 then
+		return nil
+	end
+
 	local SegmentDir : vector = ToNativeVector(SegmentB - SegmentA)
 	local SegmentLengthSq : number = vector_dot(SegmentDir, SegmentDir)
 
 	if SegmentLengthSq < 1e-8 then
 		local ToSphere : vector = ToNativeVector(Origin - SegmentA)
-		local DirVec : vector = ToNativeVector(Direction)
-		local A : number = vector_dot(DirVec, DirVec)
+		local A : number = DirMagSq
 		local B : number = 2 * vector_dot(ToSphere, DirVec)
 		local C : number = vector_dot(ToSphere, ToSphere) - Radius * Radius
 
@@ -551,7 +567,6 @@ function Collision.RaycastAgainstCapsule(
 	local SegmentUnit : vector = SegmentDir / SegmentLength
 
 	local AO : vector = ToNativeVector(Origin - SegmentA)
-	local DirVec : vector = ToNativeVector(Direction)
 	local AOxD : vector = vector_cross(AO, SegmentUnit)
 	local VxD : vector = vector_cross(DirVec, SegmentUnit)
 
@@ -590,7 +605,7 @@ function Collision.RaycastAgainstCapsule(
 	end
 
 	do
-		local A2 : number = vector_dot(DirVec, DirVec)
+		local A2 : number = DirMagSq
 
 		-- Start cap (center at SegmentA, outward normal is -SegmentUnit).
 		do
@@ -699,6 +714,10 @@ function Collision.RaycastAgainstCylinder(
 
 	local AO : vector = ToNativeVector(Origin - SegmentA)
 	local DirVec : vector = ToNativeVector(Direction)
+	local DirMagSq : number = vector_dot(DirVec, DirVec)
+	if DirMagSq <= 1e-12 then
+		return nil
+	end
 	local AOxD : vector = vector_cross(AO, AxisDir)
 	local VxD : vector = vector_cross(DirVec, AxisDir)
 
@@ -831,12 +850,14 @@ function Collision.QueryBoundingVolumeHierarchyExact<DataType>(
 	GetBoxFromData : (DataType) -> Box
 ) : { DataType }
 	local Candidates : { DataType } = Collision.QueryBoundingVolumeHierarchy(Hierarchy, QueryBox)
-	local Results : { DataType } = {}
+	local Results : { DataType } = table_create(#Candidates) :: { DataType }
+	local ResultCount : number = 0
 
 	for _, Candidate in Candidates do
 		local CandidateBox : Box = GetBoxFromData(Candidate)
 		if Collision.TestBoxAgainstBox(QueryBox, CandidateBox) then
-			table_insert(Results, Candidate)
+			ResultCount += 1
+			Results[ResultCount] = Candidate
 		end
 	end
 
@@ -896,6 +917,9 @@ function Collision.RaycastAgainstBoundingVolumeHierarchy<DataType>(
 ) : RaycastHit<DataType>?
 	local OriginVector : vector = ToNativeVector(Origin)
 	local DirectionVector : vector = ToNativeVector(Direction)
+	if vector_dot(DirectionVector, DirectionVector) <= 1e-12 then
+		return nil
+	end
 	return BoundingVolumeHierarchy.Raycast(Hierarchy, OriginVector, DirectionVector, MaximumDistance)
 end
 
@@ -995,6 +1019,9 @@ function Collision.RaycastAgainstSphere(Origin : Vector3, Direction : Vector3, T
 	local ToSphere : vector = ToNativeVector(Origin - TargetSphere.Position)
 	local DirVec : vector = ToNativeVector(Direction)
 	local A : number = vector_dot(DirVec, DirVec)
+	if A <= 1e-12 then
+		return nil
+	end
 	local B : number = 2 * vector_dot(ToSphere, DirVec)
 	local C : number = vector_dot(ToSphere, ToSphere) - TargetSphere.Radius * TargetSphere.Radius
 	local Discriminant : number = B * B - 4 * A * C
@@ -1181,6 +1208,9 @@ function Collision.RaycastAllAgainstBoundingVolumeHierarchy<DataType>(
 ) : { RaycastHit<DataType> }
 	local OriginVector : vector = ToNativeVector(Origin)
 	local DirectionVector : vector = ToNativeVector(Direction)
+	if vector_dot(DirectionVector, DirectionVector) <= 1e-12 then
+		return table_create(0) :: { RaycastHit<DataType> }
+	end
 	return BoundingVolumeHierarchy.RaycastAll(Hierarchy, OriginVector, DirectionVector, MaximumDistance)
 end
 

@@ -85,6 +85,10 @@ local function SweepAndPruneRegression()
 	Assert(BroadPhase:GetPairCount() == 1, "touching bounds should register as one pair")
 	Assert(InitialPairs[PairKey("A", "B")] == true, "expected touching A/B pair")
 
+	-- Duplicate inserts should behave like updates (no leaked endpoints / duplicate pairs).
+	BroadPhase:Insert(BoxA, "A")
+	Assert(BroadPhase:GetPairCount() == 1, "duplicate insert should not create extra pairs")
+
 	BoxC:UpdateCoordinateFrame(CFrame.new(2, 0, 0))
 	BroadPhase:Update("C", BoxC)
 
@@ -322,12 +326,35 @@ local function RandomizedConvexParityRegression()
 	end
 end
 
+local function RaycastDegenerateDirectionRegression()
+	local Origin : Vector3 = Vector3.new(0, 0, 0)
+	local Zero : Vector3 = Vector3.zero
+
+	local Box = Collision.Box.New(CFrame.new(0, 0, 0), Vector3.new(4, 4, 4))
+	Assert(Collision.RaycastAgainstBox(Origin, Zero, Box) == nil, "zero-direction box raycast should return nil")
+
+	local Sphere = Collision.Sphere.New(CFrame.new(0, 0, 0), 2)
+	Assert(Collision.RaycastAgainstSphere(Origin, Zero, Sphere) == nil, "zero-direction sphere raycast should return nil")
+
+	local Capsule = Collision.Capsule.New(CFrame.new(0, 0, 0), 5, 1)
+	Assert(Collision.RaycastAgainstCapsule(Origin, Zero, Capsule) == nil, "zero-direction capsule raycast should return nil")
+
+	local Cylinder = Collision.Cylinder.New(CFrame.new(0, 0, 0), 5, 1)
+	Assert(Collision.RaycastAgainstCylinder(Origin, Zero, Cylinder) == nil, "zero-direction cylinder raycast should return nil")
+
+	local BVH = Collision.BuildBoundingVolumeHierarchyFromBoxes({ Box })
+	Assert(Collision.RaycastAgainstBoundingVolumeHierarchy(BVH, Origin, Zero, 10) == nil, "zero-direction BVH raycast should return nil")
+	local All = Collision.RaycastAllAgainstBoundingVolumeHierarchy(BVH, Origin, Zero, 10)
+	Assert(#All == 0, "zero-direction BVH raycast-all should return empty")
+end
+
 local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "SweepAndPruneRegression", Run = SweepAndPruneRegression },
 	{ Name = "SpatialHashGridRegression", Run = SpatialHashGridRegression },
 	{ Name = "BoundingVolumeHierarchyAgreement", Run = BoundingVolumeHierarchyAgreement },
 	{ Name = "GenericShapeResultRegression", Run = GenericShapeResultRegression },
 	{ Name = "ConvexSolverCompatibilityRegression", Run = ConvexSolverCompatibilityRegression },
+	{ Name = "RaycastDegenerateDirectionRegression", Run = RaycastDegenerateDirectionRegression },
 	{ Name = "RandomizedSweepBroadPhaseRegression", Run = RandomizedSweepBroadPhaseRegression },
 	{ Name = "RandomizedConvexParityRegression", Run = RandomizedConvexParityRegression },
 }
