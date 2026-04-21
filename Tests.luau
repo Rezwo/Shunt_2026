@@ -382,6 +382,25 @@ local function BoundingVolumeHierarchyAgreement()
 	Assert(EmptyStats.NodeCount == 0 and EmptyStats.LeafCount == 0, "empty BVH statistics should be valid")
 end
 
+local function BoundingVolumeHierarchyLargeQueryRegression()
+	local Boxes : { any } = table.create(96)
+	for Index : number = 1, 96 do
+		Boxes[Index] = Collision.Box.New(
+			CFrame.new((Index - 48) * 3, 0, 0),
+			Vector3.new(2, 2, 2)
+		)
+	end
+
+	local Hierarchy = Collision.BuildBoundingVolumeHierarchyFromBoxes(Boxes)
+	local QueryBox = Collision.Box.New(CFrame.new(0, 0, 0), Vector3.new(600, 20, 20))
+
+	local BroadResults = Collision.QueryBoundingVolumeHierarchyBroadPhase(Hierarchy, QueryBox)
+	local ExactResults = Collision.QueryBoundingVolumeHierarchyExactBoxBox(Hierarchy, QueryBox)
+
+	Assert(#BroadResults == #Boxes, "large BVH broad query should traverse the full tree")
+	Assert(#ExactResults == #Boxes, "large BVH exact query should traverse the full tree")
+end
+
 local function GenericShapeResultRegression()
 	local BoxShape = Collision.Shape.Box(CFrame.new(0, 0, 0), Vector3.new(4, 4, 4))
 	local CylinderShape = Collision.Shape.Cylinder(
@@ -568,6 +587,7 @@ local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "SweepAndPruneIncrementalParityRegression", Run = SweepAndPruneIncrementalParityRegression },
 	{ Name = "SpatialHashGridRegression", Run = SpatialHashGridRegression },
 	{ Name = "BoundingVolumeHierarchyAgreement", Run = BoundingVolumeHierarchyAgreement },
+	{ Name = "BoundingVolumeHierarchyLargeQueryRegression", Run = BoundingVolumeHierarchyLargeQueryRegression },
 	{ Name = "GenericShapeResultRegression", Run = GenericShapeResultRegression },
 	{ Name = "ConvexSolverCompatibilityRegression", Run = ConvexSolverCompatibilityRegression },
 	{ Name = "ConvexSolverDegenerateManifoldRegression", Run = ConvexSolverDegenerateManifoldRegression },

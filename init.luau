@@ -24,9 +24,6 @@ local clamp : (number, number, number) -> number = math.clamp
 local min : (...number) -> number = math.min
 local max : (...number) -> number = math.max
 local huge : number = math.huge
-local cos : (number) -> number = math.cos
-local sin : (number) -> number = math.sin
-local pi : number = math.pi
 
 local table_create = table.create
 

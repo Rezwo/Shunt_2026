@@ -117,6 +117,10 @@ local function CreateDepthStack(Capacity : number) : { DepthStackEntry }
 	return Stack
 end
 
+local function CreateIndexStack(Capacity : number) : { number }
+	return table_create(Capacity) :: { number }
+end
+
 local function CalculateSurfaceArea(Minimum : vector, Maximum : vector) : number
 	local Extent : vector = Maximum - Minimum
 	return 2.0 * (Extent.x * Extent.y + Extent.y * Extent.z + Extent.z * Extent.x)
@@ -258,12 +262,12 @@ function BoundingVolumeHierarchy.Build<DataType>(
 			Primitives = Primitives,
 			NodeCount = 0,
 			LeafCount = 0,
-			TraversalStack = table_create(0) :: { number },
-			SphereTraversalStack = table_create(0) :: { number },
-			PointTraversalStack = table_create(0) :: { number },
-			RaycastTraversalStack = table_create(0) :: { number },
-			RaycastAllTraversalStack = table_create(0) :: { number },
-			ExactQueryStack = table_create(0) :: { number },
+			TraversalStack = CreateIndexStack(0),
+			SphereTraversalStack = CreateIndexStack(0),
+			PointTraversalStack = CreateIndexStack(0),
+			RaycastTraversalStack = CreateIndexStack(0),
+			RaycastAllTraversalStack = CreateIndexStack(0),
+			ExactQueryStack = CreateIndexStack(0),
 			SubtreeCount = table_create(0) :: { number },
 		}
 	end
@@ -465,17 +469,19 @@ function BoundingVolumeHierarchy.Build<DataType>(
 		LeftEntry.EndIndex = MiddleIndex
 	end
 
+	local TraversalStackCapacity : number = max(64, NodeCount)
+
 	return {
 		Nodes = Nodes,
 		Primitives = Primitives,
 		NodeCount = NodeCount,
 		LeafCount = LeafCount,
-		TraversalStack = table_create(64) :: { number },
-		SphereTraversalStack = table_create(64) :: { number },
-		PointTraversalStack = table_create(64) :: { number },
-		RaycastTraversalStack = table_create(64) :: { number },
-		RaycastAllTraversalStack = table_create(64) :: { number },
-		ExactQueryStack = table_create(64) :: { number },
+		TraversalStack = CreateIndexStack(TraversalStackCapacity),
+		SphereTraversalStack = CreateIndexStack(TraversalStackCapacity),
+		PointTraversalStack = CreateIndexStack(TraversalStackCapacity),
+		RaycastTraversalStack = CreateIndexStack(TraversalStackCapacity),
+		RaycastAllTraversalStack = CreateIndexStack(TraversalStackCapacity),
+		ExactQueryStack = CreateIndexStack(TraversalStackCapacity),
 		SubtreeCount = table_create(NodeCount) :: { number },
 	}
 end
