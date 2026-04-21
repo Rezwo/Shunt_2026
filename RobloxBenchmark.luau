@@ -1189,7 +1189,7 @@ local function CheckRaycastAgreement(
 	RobloxParams.FilterType = Enum.RaycastFilterType.Include
 	RobloxParams.FilterDescendantsInstances = { Scene.Folder }
 
-	local Checked : number = math.min(20, #Queries)
+	local Checked : number = #Queries
 	local Failures : number = 0
 	local Samples : { string } = {}
 
