@@ -5,6 +5,7 @@
 export type CollisionResult = {
 	Hit : boolean,
 	Depth : number?,
+	-- Normal points from the first tested shape toward the second tested shape.
 	Normal : Vector3?,
 	ContactA : Vector3?,
 	ContactB : Vector3?,

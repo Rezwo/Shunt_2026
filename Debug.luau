@@ -394,6 +394,10 @@ function Debug.DrawRay(Origin : Vector3, Direction : Vector3, Length : number?, 
 		return nil
 	end
 
+	if Direction.Magnitude <= 1e-6 then
+		return nil
+	end
+
 	local RayLength : number = Length or 100
 	local End : Vector3 = Origin + Direction.Unit * RayLength
 

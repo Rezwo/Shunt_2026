@@ -3,6 +3,7 @@
 --!native
 
 local PointToWorldSpace : (CFrame, ...Vector3) -> ...Vector3 = (CFrame.identity.PointToWorldSpace :: any)
+local table_freeze = table.freeze
 
 local Vector3_new : (number, number, number) -> Vector3 = Vector3.new
 local Vector3_xAxis : Vector3 = Vector3.xAxis
@@ -54,6 +55,7 @@ export type Cylinder = CylinderData & {
 	Update : (self : Cylinder, CoordinateFrame : CFrame, Height : number?, Radius : number?) -> (),
 	UpdateCoordinateFrame : (self : Cylinder, CoordinateFrame : CFrame) -> (),
 	Clone : (self : Cylinder) -> Cylinder,
+	Snapshot : (self : Cylinder) -> ReadonlyCylinder,
 	Freeze : (self : Cylinder) -> ReadonlyCylinder,
 }
 
@@ -66,6 +68,7 @@ type CylinderImplementation = {
 	Update : (self : Cylinder, CoordinateFrame : CFrame, Height : number?, Radius : number?) -> (),
 	UpdateCoordinateFrame : (self : Cylinder, CoordinateFrame : CFrame) -> (),
 	Clone : (self : Cylinder) -> Cylinder,
+	Snapshot : (self : Cylinder) -> ReadonlyCylinder,
 	Freeze : (self : Cylinder) -> ReadonlyCylinder,
 }
 
@@ -180,9 +183,22 @@ function Cylinder:Clone() : Cylinder
 	return Cylinder.New(self.CoordinateFrame, self.Height, self.Radius)
 end
 
-function Cylinder:Freeze() : ReadonlyCylinder
-	local Snapshot : ReadonlyCylinder = self :: any
+function Cylinder:Snapshot() : ReadonlyCylinder
+	local Snapshot : ReadonlyCylinder = table_freeze({
+		CoordinateFrame = self.CoordinateFrame,
+		Height = self.Height,
+		Radius = self.Radius,
+		Position = self.Position,
+		PointA = self.PointA,
+		PointB = self.PointB,
+		AxisDirection = self.AxisDirection,
+		BoundingRadius = self.BoundingRadius,
+	}) :: any
 	return Snapshot
+end
+
+function Cylinder:Freeze() : ReadonlyCylinder
+	return self:Snapshot()
 end
 
 return Cylinder

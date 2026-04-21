@@ -135,8 +135,8 @@ end
 local BoundingVolumeHierarchy = {}
 
 @native
-function BoundingVolumeHierarchy.QueryExactBoxBox<DataType>(
-	Hierarchy : BoundingVolumeHierarchy<DataType>,
+function BoundingVolumeHierarchy.QueryExactBoxBox(
+	Hierarchy : BoundingVolumeHierarchy<Box.Box>,
 	QueryMin : vector,
 	QueryMax : vector,
 	QXAxis : vector,
@@ -145,8 +145,8 @@ function BoundingVolumeHierarchy.QueryExactBoxBox<DataType>(
 	QHalf : Vector3,
 	QPos : Vector3,
 	QBR : number
-) : { DataType }
-	local Results : { DataType } = table_create(32) :: { DataType }
+) : { Box.Box }
+	local Results : { Box.Box } = table_create(32) :: { Box.Box }
 	local ResultCount : number = 0
 
 	if Hierarchy.NodeCount == 0 then
@@ -154,7 +154,7 @@ function BoundingVolumeHierarchy.QueryExactBoxBox<DataType>(
 	end
 
 	local Nodes : { Node } = Hierarchy.Nodes
-	local Primitives : { Primitive<DataType> } = Hierarchy.Primitives
+	local Primitives : { Primitive<Box.Box> } = Hierarchy.Primitives
 
 	local ExactQueryStack : { number } = Hierarchy.ExactQueryStack
 	local StackPointer : number = 1
@@ -175,7 +175,7 @@ function BoundingVolumeHierarchy.QueryExactBoxBox<DataType>(
 
 		if Node.PrimitiveCount > 0 then
 			for Index : number = Node.StartIndex, Node.StartIndex + Node.PrimitiveCount - 1 do
-				local Prim : Primitive<DataType> = Primitives[Index]
+				local Prim : Primitive<Box.Box> = Primitives[Index]
 				local PMin : vector = Prim.BoundingBox.Minimum
 				local PMax : vector = Prim.BoundingBox.Maximum
 
@@ -186,11 +186,11 @@ function BoundingVolumeHierarchy.QueryExactBoxBox<DataType>(
 					continue
 				end
 
-				local Data : any = Prim.Data
+				local Data : Box.Box = Prim.Data
 				local OffsetX : number = QPos.X - Data.Position.X
 				local OffsetY : number = QPos.Y - Data.Position.Y
 				local OffsetZ : number = QPos.Z - Data.Position.Z
-				local DistSq : number = OffsetX*OffsetX + OffsetY*OffsetY + OffsetZ*OffsetZ
+				local DistSq : number = OffsetX * OffsetX + OffsetY * OffsetY + OffsetZ * OffsetZ
 				local CR : number = QBR + Data.BoundingRadius
 
 				if DistSq > CR * CR then
@@ -231,6 +231,10 @@ function BoundingVolumeHierarchy.Build<DataType>(
 			Primitives = Primitives,
 			NodeCount = 0,
 			LeafCount = 0,
+			TraversalStack = table_create(0) :: { number },
+			RaycastAllTraversalStack = table_create(0) :: { number },
+			ExactQueryStack = table_create(0) :: { number },
+			SubtreeCount = table_create(0) :: { number },
 		}
 	end
 
@@ -1249,6 +1253,16 @@ end
 function BoundingVolumeHierarchy.GetStatistics<DataType>(
 	Hierarchy : BoundingVolumeHierarchy<DataType>
 ) : BoundingVolumeHierarchyStatistics
+	if Hierarchy.NodeCount == 0 then
+		return {
+			NodeCount = 0,
+			LeafCount = 0,
+			PrimitiveCount = #Hierarchy.Primitives,
+			MaximumDepth = 0,
+			AverageLeafSize = 0,
+		}
+	end
+
 	local Nodes : { Node } = Hierarchy.Nodes
 	local MaximumDepth : number = 0
 	local TotalLeafPrimitives : number = 0

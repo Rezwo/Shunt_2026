@@ -3,6 +3,7 @@
 --!native
 
 local min : (...number) -> number = math.min
+local table_freeze = table.freeze
 
 -- Readonly view of a Sphere: exposes data fields without mutation methods.
 -- Obtain via Sphere:Freeze().
@@ -24,6 +25,7 @@ export type Sphere = SphereData & {
 	Update : (self : Sphere, CoordinateFrame : CFrame, Radius : number?) -> (),
 	UpdateCoordinateFrame : (self : Sphere, CoordinateFrame : CFrame) -> (),
 	Clone : (self : Sphere) -> Sphere,
+	Snapshot : (self : Sphere) -> ReadonlySphere,
 	Freeze : (self : Sphere) -> ReadonlySphere,
 }
 
@@ -35,6 +37,7 @@ type SphereImplementation = {
 	Update : (self : Sphere, CoordinateFrame : CFrame, Radius : number?) -> (),
 	UpdateCoordinateFrame : (self : Sphere, CoordinateFrame : CFrame) -> (),
 	Clone : (self : Sphere) -> Sphere,
+	Snapshot : (self : Sphere) -> ReadonlySphere,
 	Freeze : (self : Sphere) -> ReadonlySphere,
 }
 
@@ -77,9 +80,18 @@ function Sphere:Clone() : Sphere
 	return Sphere.New(self.CoordinateFrame, self.Radius)
 end
 
-function Sphere:Freeze() : ReadonlySphere
-	local Snapshot : ReadonlySphere = self :: any
+function Sphere:Snapshot() : ReadonlySphere
+	local Snapshot : ReadonlySphere = table_freeze({
+		CoordinateFrame = self.CoordinateFrame,
+		Radius = self.Radius,
+		Position = self.Position,
+		BoundingRadius = self.BoundingRadius,
+	}) :: any
 	return Snapshot
+end
+
+function Sphere:Freeze() : ReadonlySphere
+	return self:Snapshot()
 end
 
 return Sphere

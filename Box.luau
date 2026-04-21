@@ -3,6 +3,8 @@
 --!native
 
 local PointToWorldSpace : (CFrame, ...Vector3) -> ...Vector3 = (CFrame.identity.PointToWorldSpace :: any)
+local table_create = table.create
+local table_freeze = table.freeze
 
 local vector_magnitude : (vector) -> number = vector.magnitude
 local vector_create : (number, number, number) -> vector = vector.create
@@ -62,6 +64,7 @@ export type Box = BoxData & {
 	Update : (self : Box, CoordinateFrame : CFrame, Size : Vector3?) -> (),
 	UpdateCoordinateFrame : (self : Box, CoordinateFrame : CFrame) -> (),
 	Clone : (self : Box) -> Box,
+	Snapshot : (self : Box) -> ReadonlyBox,
 	Freeze : (self : Box) -> ReadonlyBox,
 }
 
@@ -73,11 +76,32 @@ type BoxImplementation = {
 	Update : (self : Box, CoordinateFrame : CFrame, Size : Vector3?) -> (),
 	UpdateCoordinateFrame : (self : Box, CoordinateFrame : CFrame) -> (),
 	Clone : (self : Box) -> Box,
+	Snapshot : (self : Box) -> ReadonlyBox,
 	Freeze : (self : Box) -> ReadonlyBox,
 }
 
 local Box : BoxImplementation = {} :: BoxImplementation
 Box.__index = Box
+
+local function SnapshotVertices(Vertices : { Vector3 }) : { Vector3 }
+	local Copy : { Vector3 } = table_create(#Vertices) :: { Vector3 }
+	for Index : number = 1, #Vertices do
+		Copy[Index] = Vertices[Index]
+	end
+	return table_freeze(Copy)
+end
+
+local function SnapshotAxes(Axes : { Axis }) : { Axis }
+	local Copy : { Axis } = table_create(#Axes) :: { Axis }
+	for Index : number = 1, #Axes do
+		local AxisData : Axis = Axes[Index]
+		Copy[Index] = table_freeze({
+			HalfExtent = AxisData.HalfExtent,
+			Normal = AxisData.Normal,
+		}) :: Axis
+	end
+	return table_freeze(Copy)
+end
 
 function Box.GetBoxData(CoordinateFrame : CFrame, Size : Vector3) : ({ Vector3 }, { Axis }, Vector3, Vector3)
 	local HalfSize : Vector3 = Size * 0.5
@@ -234,8 +258,27 @@ function Box:Clone() : Box
 	return Box.New(self.CoordinateFrame, self.Size)
 end
 
+function Box:Snapshot() : ReadonlyBox
+	local Snapshot : ReadonlyBox = table_freeze({
+		CoordinateFrame = self.CoordinateFrame,
+		Size = self.Size,
+		HalfSize = self.HalfSize,
+		Position = self.Position,
+		PositionVec = self.PositionVec,
+		BoundingRadius = self.BoundingRadius,
+		AABBMin = self.AABBMin,
+		AABBMax = self.AABBMax,
+		XAxis = self.XAxis,
+		YAxis = self.YAxis,
+		ZAxis = self.ZAxis,
+		Vertices = SnapshotVertices(self.Vertices),
+		Axes = SnapshotAxes(self.Axes),
+	}) :: any
+	return Snapshot
+end
+
 function Box:Freeze() : ReadonlyBox
-	return self :: any
+	return self:Snapshot()
 end
 
 return Box

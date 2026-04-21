@@ -51,9 +51,101 @@ local function ToNativeVector(V : Vector3) : vector
 	return vector_create(V.X, V.Y, V.Z)
 end
 
+local function ToVector3(V : vector) : Vector3
+	return Vector3_new(V.x, V.y, V.z)
+end
+
 local function DistanceSquaredBetweenPoints(PointA : Vector3, PointB : Vector3) : number
 	local Difference : vector = ToNativeVector(PointA - PointB)
 	return vector_dot(Difference, Difference)
+end
+
+local function GetBoxSupportFunction(TargetBox : Box.Box) : GJK.SupportFunction
+	local HalfSize : Vector3 = TargetBox.HalfSize
+	return GJK.SupportBox(
+		TargetBox.PositionVec,
+		TargetBox.XAxis, TargetBox.YAxis, TargetBox.ZAxis,
+		HalfSize.X, HalfSize.Y, HalfSize.Z
+	)
+end
+
+local function GetCapsuleSupportFunction(TargetCapsule : Capsule.Capsule) : GJK.SupportFunction
+	return GJK.SupportCapsule(
+		ToNativeVector(TargetCapsule.PointA),
+		ToNativeVector(TargetCapsule.PointB),
+		TargetCapsule.Radius
+	)
+end
+
+local function GetCylinderSupportFunction(TargetCylinder : Cylinder.Cylinder) : GJK.SupportFunction
+	return GJK.SupportCylinder(
+		ToNativeVector(TargetCylinder.PointA),
+		ToNativeVector(TargetCylinder.PointB),
+		ToNativeVector(TargetCylinder.AxisDirection),
+		TargetCylinder.Height,
+		TargetCylinder.Radius
+	)
+end
+
+local function GetSphereSupportFunction(TargetSphere : Sphere.Sphere) : GJK.SupportFunction
+	return GJK.SupportSphere(ToNativeVector(TargetSphere.Position), TargetSphere.Radius)
+end
+
+local function GetSupportFunctionForShape(TargetShape : ShapeModule.Shape) : GJK.SupportFunction
+	if TargetShape.Kind == "Box" then
+		return GetBoxSupportFunction(TargetShape)
+	elseif TargetShape.Kind == "Capsule" then
+		return GetCapsuleSupportFunction(TargetShape)
+	elseif TargetShape.Kind == "Cylinder" then
+		return GetCylinderSupportFunction(TargetShape)
+	end
+
+	return GetSphereSupportFunction(TargetShape)
+end
+
+local function OrientNormalFromAToB(Normal : vector, CenterA : Vector3, CenterB : Vector3) : vector
+	local DirectionAToB : vector = ToNativeVector(CenterB - CenterA)
+	if vector_dot(DirectionAToB, DirectionAToB) > 0 and vector_dot(Normal, DirectionAToB) < 0 then
+		return -Normal
+	end
+
+	return Normal
+end
+
+local function ResultFromConvexPairWithGJK(
+	SupportA : GJK.SupportFunction,
+	SupportB : GJK.SupportFunction,
+	CenterA : Vector3,
+	CenterB : Vector3
+) : CollisionResult.CollisionResult
+	local Hit : boolean, Manifold : GJK.EPAResult? = GJK.TestWithManifold(SupportA, SupportB)
+	if not Hit or Manifold == nil then
+		return CollisionResult.Miss()
+	end
+
+	local Normal : vector = OrientNormalFromAToB(Manifold.Normal, CenterA, CenterB)
+	return CollisionResult.FromHit(
+		max(Manifold.Depth, 0),
+		ToVector3(Normal),
+		ToVector3(Manifold.ContactA),
+		ToVector3(Manifold.ContactB)
+	)
+end
+
+local function FlipCollisionResult(
+	ResultData : CollisionResult.CollisionResult
+) : CollisionResult.CollisionResult
+	if not ResultData.Hit then
+		return ResultData
+	end
+
+	local Normal : Vector3? = ResultData.Normal
+	return CollisionResult.FromHit(
+		ResultData.Depth :: number,
+		if Normal == nil then nil else -Normal,
+		ResultData.ContactB,
+		ResultData.ContactA
+	)
 end
 
 export type Box = Box.Box
@@ -83,6 +175,7 @@ export type ShapeRaycastResult = CollisionResult.ShapeRaycastResult
 export type PriorityQueue<T> = PriorityQueue.PriorityQueue<T>
 export type SweepAndPrune<DataType> = SweepAndPrune.SweepAndPrune<DataType>
 export type GJKSupportFunction = GJK.SupportFunction
+export type GJKSupportPoint = GJK.SupportPoint
 export type GJKResult = GJK.GJKResult
 export type GJKEPAResult = GJK.EPAResult
 
@@ -103,6 +196,33 @@ Collision.PriorityQueue = PriorityQueue
 Collision.SweepAndPrune = SweepAndPrune
 Collision.GJK = GJK
 Collision.Debug = Debug
+Collision.GetSupportFunctionForShape = GetSupportFunctionForShape
+
+function Collision.TestConvexShapesWithGJK(ShapeA : ShapeModule.Shape, ShapeB : ShapeModule.Shape) : boolean
+	return GJK.Test(GetSupportFunctionForShape(ShapeA), GetSupportFunctionForShape(ShapeB))
+end
+
+function Collision.TestConvexShapesWithGJKResult(ShapeA : ShapeModule.Shape, ShapeB : ShapeModule.Shape) : CollisionResult
+	return ResultFromConvexPairWithGJK(
+		GetSupportFunctionForShape(ShapeA),
+		GetSupportFunctionForShape(ShapeB),
+		ShapeA.Position,
+		ShapeB.Position
+	)
+end
+
+function Collision.TestShapeAgainstShape(ShapeA : ShapeModule.Shape, ShapeB : ShapeModule.Shape) : boolean
+	return ShapeModule.TestShapeAgainstShape(ShapeA, ShapeB)
+end
+
+function Collision.TestShapeAgainstShapeResult(ShapeA : ShapeModule.Shape, ShapeB : ShapeModule.Shape) : CollisionResult
+	local ResultData = ShapeModule.TestShapeAgainstShapeResult(ShapeA, ShapeB)
+	if ResultData == nil then
+		return CollisionResult.Miss()
+	end
+
+	return ResultData :: CollisionResult
+end
 
 function Collision.TestBoxAgainstBox(BoxA : Box, BoxB : Box) : boolean
 	-- Reject obvious misses before running the exact OBB test.
@@ -247,7 +367,7 @@ function Collision.TestCapsuleAgainstCapsuleWithPenetration(
 		CapsuleB.PointB
 	)
 
-	local Difference : vector = ToNativeVector(ClosestPointA - ClosestPointB)
+	local Difference : vector = ToNativeVector(ClosestPointB - ClosestPointA)
 	local DistanceSquared : number = vector_dot(Difference, Difference)
 	local CombinedRadius : number = CapsuleA.Radius + CapsuleB.Radius
 
@@ -262,7 +382,12 @@ function Collision.TestCapsuleAgainstCapsuleWithPenetration(
 	if Distance > 1e-8 then
 		SeparationAxis = Vector3_new(Difference.x / Distance, Difference.y / Distance, Difference.z / Distance)
 	else
-		SeparationAxis = Vector3_yAxis
+		local DirectionAToB : Vector3 = CapsuleB.Position - CapsuleA.Position
+		if DirectionAToB.Magnitude > 1e-8 then
+			SeparationAxis = DirectionAToB.Unit
+		else
+			SeparationAxis = Vector3_yAxis
+		end
 	end
 
 	return true, PenetrationDepth, SeparationAxis, ClosestPointA, ClosestPointB
@@ -285,51 +410,10 @@ function Collision.TestCapsuleAgainstBox(TargetCapsule : Capsule, TargetBox : Bo
 		return false
 	end
 
-	local LocalPointA : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, TargetCapsule.PointA)
-	local LocalPointB : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, TargetCapsule.PointB)
-	local HalfSize : Vector3 = TargetBox.Size * 0.5
-
-	local SegDirX : number = LocalPointB.X - LocalPointA.X
-	local SegDirY : number = LocalPointB.Y - LocalPointA.Y
-	local SegDirZ : number = LocalPointB.Z - LocalPointA.Z
-	local SegLenSq : number = SegDirX * SegDirX + SegDirY * SegDirY + SegDirZ * SegDirZ
-
-	local SegPX : number = LocalPointA.X
-	local SegPY : number = LocalPointA.Y
-	local SegPZ : number = LocalPointA.Z
-
-	if SegLenSq >= 1e-10 then
-		local T : number = -(LocalPointA.X * SegDirX + LocalPointA.Y * SegDirY + LocalPointA.Z * SegDirZ) / SegLenSq
-		if T < 0 then T = 0 elseif T > 1 then T = 1 end
-		SegPX = LocalPointA.X + SegDirX * T
-		SegPY = LocalPointA.Y + SegDirY * T
-		SegPZ = LocalPointA.Z + SegDirZ * T
-	end
-
-	local BoxPX : number = clamp(SegPX, -HalfSize.X, HalfSize.X)
-	local BoxPY : number = clamp(SegPY, -HalfSize.Y, HalfSize.Y)
-	local BoxPZ : number = clamp(SegPZ, -HalfSize.Z, HalfSize.Z)
-
-	if SegLenSq >= 1e-10 then
-		local DX : number = BoxPX - LocalPointA.X
-		local DY : number = BoxPY - LocalPointA.Y
-		local DZ : number = BoxPZ - LocalPointA.Z
-		local T : number = (DX * SegDirX + DY * SegDirY + DZ * SegDirZ) / SegLenSq
-		if T < 0 then T = 0 elseif T > 1 then T = 1 end
-		SegPX = LocalPointA.X + SegDirX * T
-		SegPY = LocalPointA.Y + SegDirY * T
-		SegPZ = LocalPointA.Z + SegDirZ * T
-	end
-
-	BoxPX = clamp(SegPX, -HalfSize.X, HalfSize.X)
-	BoxPY = clamp(SegPY, -HalfSize.Y, HalfSize.Y)
-	BoxPZ = clamp(SegPZ, -HalfSize.Z, HalfSize.Z)
-
-	local FinalDX : number = SegPX - BoxPX
-	local FinalDY : number = SegPY - BoxPY
-	local FinalDZ : number = SegPZ - BoxPZ
-
-	return (FinalDX * FinalDX + FinalDY * FinalDY + FinalDZ * FinalDZ) <= TargetCapsule.Radius * TargetCapsule.Radius
+	return GJK.Test(
+		GetCapsuleSupportFunction(TargetCapsule),
+		GetBoxSupportFunction(TargetBox)
+	)
 end
 
 function Collision.TestCylinderAgainstCylinder(CylinderA : Cylinder, CylinderB : Cylinder) : boolean
@@ -338,91 +422,10 @@ function Collision.TestCylinderAgainstCylinder(CylinderA : Cylinder, CylinderB :
 		return false
 	end
 
-	local ClosestOnA : Vector3, ClosestOnB : Vector3, S : number, T : number =
-		GeometryUtilities.ClosestPointsOnTwoSegments(
-			CylinderA.PointA,
-			CylinderA.PointB,
-			CylinderB.PointA,
-			CylinderB.PointB
-		)
-
-	local Difference : vector = ToNativeVector(ClosestOnA - ClosestOnB)
-	local AxisDistanceSquared : number = vector_dot(Difference, Difference)
-	local CombinedRadius : number = CylinderA.Radius + CylinderB.Radius
-
-	local OnSideA : boolean = S > 0 and S < 1
-	local OnSideB : boolean = T > 0 and T < 1
-
-	if OnSideA and OnSideB then
-		return AxisDistanceSquared <= CombinedRadius * CombinedRadius
-	end
-
-	local CapsA : { Vector3 } = { CylinderA.PointA, CylinderA.PointB }
-	local CapsB : { Vector3 } = { CylinderB.PointA, CylinderB.PointB }
-	local AxisDirA : vector = ToNativeVector(CylinderA.AxisDirection)
-	local AxisDirB : vector = ToNativeVector(CylinderB.AxisDirection)
-
-	for _, CapCenterA in CapsA do
-		local ToCapA : vector = ToNativeVector(CapCenterA - CylinderB.PointA)
-		local ProjT : number = vector_dot(ToCapA, AxisDirB)
-
-		if ProjT >= 0 and ProjT <= CylinderB.Height then
-			local PointOnAxisB : Vector3 = CylinderB.PointA + CylinderB.AxisDirection * ProjT
-			local RadialDist : vector = ToNativeVector(CapCenterA - PointOnAxisB)
-			local RadialDistSq : number = vector_dot(RadialDist, RadialDist)
-			if RadialDistSq <= CombinedRadius * CombinedRadius then
-				return true
-			end
-		end
-	end
-
-	for _, CapCenterB in CapsB do
-		local ToCapB : vector = ToNativeVector(CapCenterB - CylinderA.PointA)
-		local ProjS : number = vector_dot(ToCapB, AxisDirA)
-
-		if ProjS >= 0 and ProjS <= CylinderA.Height then
-			local PointOnAxisA : Vector3 = CylinderA.PointA + CylinderA.AxisDirection * ProjS
-			local RadialDist : vector = ToNativeVector(CapCenterB - PointOnAxisA)
-			local RadialDistSq : number = vector_dot(RadialDist, RadialDist)
-			if RadialDistSq <= CombinedRadius * CombinedRadius then
-				return true
-			end
-		end
-	end
-
-	for IndexA, CapCenterA in CapsA do
-		local CapNormalA : Vector3 = if IndexA == 1 then -CylinderA.AxisDirection else CylinderA.AxisDirection
-		local CapNormalAVec : vector = ToNativeVector(CapNormalA)
-
-		for IndexB, CapCenterB in CapsB do
-			local CapNormalB : Vector3 = if IndexB == 1 then -CylinderB.AxisDirection else CylinderB.AxisDirection
-
-			local CapToCapDir : vector = ToNativeVector(CapCenterB - CapCenterA)
-			local CapDistance : number = vector_magnitude(CapToCapDir)
-
-			if CapDistance > 1e-8 then
-				local CapToCapUnit : vector = CapToCapDir / CapDistance
-				local FacingA : number = vector_dot(CapNormalAVec, CapToCapUnit)
-				local FacingB : number = vector_dot(ToNativeVector(CapNormalB), -CapToCapUnit)
-
-				if FacingA > -0.1 and FacingB > -0.1 then
-					local DistAlongNormalA : number = vector_dot(CapToCapDir, CapNormalAVec)
-					if abs(DistAlongNormalA) < CylinderA.Radius + CylinderB.Radius then
-						local ProjectedCenter : Vector3 = CapCenterB - CapNormalA * DistAlongNormalA
-						local RadialOffset : vector = ToNativeVector(ProjectedCenter - CapCenterA)
-						local RadialDist : number = vector_magnitude(RadialOffset)
-						if RadialDist <= CylinderA.Radius + CylinderB.Radius then
-							return true
-						end
-					end
-				end
-			else
-				return true
-			end
-		end
-	end
-
-	return false
+	return GJK.Test(
+		GetCylinderSupportFunction(CylinderA),
+		GetCylinderSupportFunction(CylinderB)
+	)
 end
 
 function Collision.TestCylinderAgainstCapsule(TargetCylinder : Cylinder, TargetCapsule : Capsule) : boolean
@@ -431,16 +434,10 @@ function Collision.TestCylinderAgainstCapsule(TargetCylinder : Cylinder, TargetC
 		return false
 	end
 
-	local ClosestOnCapsule : Vector3, ClosestOnCylinder : Vector3, DistanceSquared : number =
-		GeometryUtilities.ClosestPointsSegmentToCylinder(
-			TargetCapsule.PointA,
-			TargetCapsule.PointB,
-			TargetCylinder.PointA,
-			TargetCylinder.PointB,
-			TargetCylinder.Radius
-		)
-
-	return DistanceSquared <= TargetCapsule.Radius * TargetCapsule.Radius
+	return GJK.Test(
+		GetCylinderSupportFunction(TargetCylinder),
+		GetCapsuleSupportFunction(TargetCapsule)
+	)
 end
 
 function Collision.TestCylinderAgainstSphere(TargetCylinder : Cylinder, SphereCenter : Vector3, SphereRadius : number) : boolean
@@ -463,110 +460,32 @@ function Collision.TestCylinderAgainstBox(TargetCylinder : Cylinder, TargetBox :
 		return false
 	end
 
-	local LocalPointA : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, TargetCylinder.PointA)
-	local LocalPointB : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, TargetCylinder.PointB)
-	local HalfSize : Vector3 = TargetBox.Size * 0.5
-	local Radius : number = TargetCylinder.Radius
-	local RadiusSq : number = Radius * Radius
-
-	-- Analytical 2-iteration segment-to-AABB closest point (same as capsule test)
-	local SegDirX : number = LocalPointB.X - LocalPointA.X
-	local SegDirY : number = LocalPointB.Y - LocalPointA.Y
-	local SegDirZ : number = LocalPointB.Z - LocalPointA.Z
-	local SegLenSq : number = SegDirX * SegDirX + SegDirY * SegDirY + SegDirZ * SegDirZ
-
-	local SegPX : number = LocalPointA.X
-	local SegPY : number = LocalPointA.Y
-	local SegPZ : number = LocalPointA.Z
-
-	if SegLenSq >= 1e-10 then
-		local T : number = -(LocalPointA.X * SegDirX + LocalPointA.Y * SegDirY + LocalPointA.Z * SegDirZ) / SegLenSq
-		if T < 0 then T = 0 elseif T > 1 then T = 1 end
-		SegPX = LocalPointA.X + SegDirX * T
-		SegPY = LocalPointA.Y + SegDirY * T
-		SegPZ = LocalPointA.Z + SegDirZ * T
-	end
-
-	local BoxPX : number = clamp(SegPX, -HalfSize.X, HalfSize.X)
-	local BoxPY : number = clamp(SegPY, -HalfSize.Y, HalfSize.Y)
-	local BoxPZ : number = clamp(SegPZ, -HalfSize.Z, HalfSize.Z)
-
-	if SegLenSq >= 1e-10 then
-		local DX : number = BoxPX - LocalPointA.X
-		local DY : number = BoxPY - LocalPointA.Y
-		local DZ : number = BoxPZ - LocalPointA.Z
-		local T : number = (DX * SegDirX + DY * SegDirY + DZ * SegDirZ) / SegLenSq
-		if T < 0 then T = 0 elseif T > 1 then T = 1 end
-		SegPX = LocalPointA.X + SegDirX * T
-		SegPY = LocalPointA.Y + SegDirY * T
-		SegPZ = LocalPointA.Z + SegDirZ * T
-	end
-
-	BoxPX = clamp(SegPX, -HalfSize.X, HalfSize.X)
-	BoxPY = clamp(SegPY, -HalfSize.Y, HalfSize.Y)
-	BoxPZ = clamp(SegPZ, -HalfSize.Z, HalfSize.Z)
-
-	local FDX : number = SegPX - BoxPX
-	local FDY : number = SegPY - BoxPY
-	local FDZ : number = SegPZ - BoxPZ
-	if (FDX * FDX + FDY * FDY + FDZ * FDZ) <= RadiusSq then
-		return true
-	end
-
-	-- Box vertex to cylinder surface check (analytical, no iteration)
-	local CylPA : Vector3 = TargetCylinder.PointA
-	local CylPB : Vector3 = TargetCylinder.PointB
-	for _, Vertex in TargetBox.Vertices do
-		local ClosestOnCylinder : Vector3 = GeometryUtilities.ClosestPointOnCylinderToPoint(
-			CylPA, CylPB, Radius, Vertex
-		)
-		local Diff : vector = ToNativeVector(Vertex - ClosestOnCylinder)
-		if vector_dot(Diff, Diff) <= RadiusSq then
-			return true
-		end
-	end
-
-	return false
+	return GJK.Test(
+		GetCylinderSupportFunction(TargetCylinder),
+		GetBoxSupportFunction(TargetBox)
+	)
 end
 
 function Collision.TestCylinderAgainstCylinderWithPenetration(
 	CylinderA : Cylinder,
 	CylinderB : Cylinder
 ) : (boolean, number, Vector3?, Vector3, Vector3)
-	local ClosestOnA : Vector3, ClosestOnB : Vector3, S : number, T : number =
-		GeometryUtilities.ClosestPointsOnTwoSegments(
-			CylinderA.PointA,
-			CylinderA.PointB,
-			CylinderB.PointA,
-			CylinderB.PointB
-		)
+	local ResultData : CollisionResult = ResultFromConvexPairWithGJK(
+		GetCylinderSupportFunction(CylinderA),
+		GetCylinderSupportFunction(CylinderB),
+		CylinderA.Position,
+		CylinderB.Position
+	)
 
-	local Difference : vector = ToNativeVector(ClosestOnA - ClosestOnB)
-	local AxisDistanceSquared : number = vector_dot(Difference, Difference)
-	local CombinedRadius : number = CylinderA.Radius + CylinderB.Radius
-
-	local AxisDistance : number = sqrt(AxisDistanceSquared)
-
-	if AxisDistance > CombinedRadius then
-		return false, 0, nil, ClosestOnA, ClosestOnB
+	if not ResultData.Hit then
+		return false, 0, nil, Vector3_zero, Vector3_zero
 	end
 
-	local PenetrationDepth : number = CombinedRadius - AxisDistance
-
-	local SeparationAxis : Vector3
-	if AxisDistance > 1e-8 then
-		SeparationAxis = Vector3_new(Difference.x / AxisDistance, Difference.y / AxisDistance, Difference.z / AxisDistance)
-	else
-		local AxisA : vector = ToNativeVector(CylinderA.AxisDirection)
-		local SepAxisVec : vector = vector_cross(AxisA, ToNativeVector(Vector3_xAxis))
-		if vector_magnitude(SepAxisVec) < 0.1 then
-			SepAxisVec = vector_cross(AxisA, ToNativeVector(Vector3_zAxis))
-		end
-		local SepAxisMag : number = vector_magnitude(SepAxisVec)
-		SeparationAxis = Vector3_new(SepAxisVec.x / SepAxisMag, SepAxisVec.y / SepAxisMag, SepAxisVec.z / SepAxisMag)
-	end
-
-	return true, PenetrationDepth, SeparationAxis, ClosestOnA, ClosestOnB
+	return true,
+		ResultData.Depth :: number,
+		ResultData.Normal,
+		ResultData.ContactA or Vector3_zero,
+		ResultData.ContactB or Vector3_zero
 end
 
 function Collision.RaycastAgainstCapsule(
@@ -626,22 +545,28 @@ function Collision.RaycastAgainstCapsule(
 		local T1 : number = (-B - SqrtDisc) / (2 * A)
 		local T2 : number = (-B + SqrtDisc) / (2 * A)
 
-		for _, T in { T1, T2 } do
-			if T >= 0 then
-				local HitPoint : Vector3 = Origin + Direction * T
-				local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
-				local Proj : number = vector_dot(HitVec, SegmentUnit)
+		if T1 >= 0 then
+			local HitPoint : Vector3 = Origin + Direction * T1
+			local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
+			local Proj : number = vector_dot(HitVec, SegmentUnit)
 
-				if Proj >= 0 and Proj <= SegmentLength then
-					if BestT == nil or T < BestT then
-						BestT = T
-					end
-				end
+			if Proj >= 0 and Proj <= SegmentLength then
+				BestT = T1
+			end
+		end
+
+		if T2 >= 0 then
+			local HitPoint : Vector3 = Origin + Direction * T2
+			local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
+			local Proj : number = vector_dot(HitVec, SegmentUnit)
+
+			if Proj >= 0 and Proj <= SegmentLength and (BestT == nil or T2 < BestT) then
+				BestT = T2
 			end
 		end
 	end
 
-	for _, CapCenter in { SegmentA, SegmentB } do
+	local function ConsiderCapHit(CapCenter : Vector3, IsStartCap : boolean)
 		local ToCap : vector = ToNativeVector(Origin - CapCenter)
 		local A2 : number = vector_dot(DirVec, DirVec)
 		local B2 : number = 2 * vector_dot(ToCap, DirVec)
@@ -650,29 +575,46 @@ function Collision.RaycastAgainstCapsule(
 		local Disc2 : number = B2 * B2 - 4 * A2 * C2
 		if Disc2 >= 0 then
 			local SqrtDisc2 : number = sqrt(Disc2)
-			local T1 : number = (-B2 - SqrtDisc2) / (2 * A2)
-			local T2 : number = (-B2 + SqrtDisc2) / (2 * A2)
+			local CandidateT1 : number = (-B2 - SqrtDisc2) / (2 * A2)
+			local CandidateT2 : number = (-B2 + SqrtDisc2) / (2 * A2)
+			local CapOutward : vector = if IsStartCap then -SegmentUnit else SegmentUnit
 
-			for _, T in { T1, T2 } do
-				if T >= 0 then
-					local HitPoint : Vector3 = Origin + Direction * T
-					local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
-					local Proj : number = vector_dot(HitVec, SegmentUnit)
+			if CandidateT1 >= 0 then
+				local HitPoint : Vector3 = Origin + Direction * CandidateT1
+				local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
+				local Proj : number = vector_dot(HitVec, SegmentUnit)
+				local PastCap : boolean = if IsStartCap then Proj <= 0 else Proj >= SegmentLength
 
-					if (CapCenter == SegmentA and Proj <= 0) or (CapCenter == SegmentB and Proj >= SegmentLength) then
-						local HitToCapVec : vector = ToNativeVector(HitPoint - CapCenter)
-						local CapOutward : vector = if CapCenter == SegmentA then -SegmentUnit else SegmentUnit
-						if vector_dot(HitToCapVec, CapOutward) >= 0 then
-							if BestT == nil or T < BestT then
-								BestT = T
-							end
+				if PastCap then
+					local HitToCapVec : vector = ToNativeVector(HitPoint - CapCenter)
+					if vector_dot(HitToCapVec, CapOutward) >= 0 then
+						if BestT == nil or CandidateT1 < BestT then
+							BestT = CandidateT1
 						end
 					end
 				end
+			end
+
+			if CandidateT2 >= 0 then
+				local HitPoint : Vector3 = Origin + Direction * CandidateT2
+				local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
+				local Proj : number = vector_dot(HitVec, SegmentUnit)
+				local PastCap : boolean = if IsStartCap then Proj <= 0 else Proj >= SegmentLength
+
+				if PastCap then
+					local HitToCapVec : vector = ToNativeVector(HitPoint - CapCenter)
+					if vector_dot(HitToCapVec, CapOutward) >= 0 then
+						if BestT == nil or CandidateT2 < BestT then
+							BestT = CandidateT2
+						end
+					end
 				end
 			end
 		end
 	end
+
+	ConsiderCapHit(SegmentA, true)
+	ConsiderCapHit(SegmentB, false)
 
 	return BestT
 end
@@ -706,36 +648,37 @@ function Collision.RaycastAgainstCylinder(
 		local T1 : number = (-B - SqrtDisc) / (2 * A)
 		local T2 : number = (-B + SqrtDisc) / (2 * A)
 
-		for _, T in { T1, T2 } do
-			if T >= 0 then
-				local HitPoint : Vector3 = Origin + Direction * T
-				local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
-				local Proj : number = vector_dot(HitVec, AxisDir)
+		if T1 >= 0 then
+			local HitPoint : Vector3 = Origin + Direction * T1
+			local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
+			local Proj : number = vector_dot(HitVec, AxisDir)
 
-				if Proj >= 0 and Proj <= Height then
-					if BestT == nil or T < BestT then
-						BestT = T
-					end
-				end
+			if Proj >= 0 and Proj <= Height then
+				BestT = T1
+			end
+		end
+
+		if T2 >= 0 then
+			local HitPoint : Vector3 = Origin + Direction * T2
+			local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
+			local Proj : number = vector_dot(HitVec, AxisDir)
+
+			if Proj >= 0 and Proj <= Height and (BestT == nil or T2 < BestT) then
+				BestT = T2
 			end
 		end
 	end
 
-	local Caps : { { Center : Vector3, Normal : vector } } = {
-		{ Center = SegmentA, Normal = -AxisDir },
-		{ Center = SegmentB, Normal = AxisDir },
-	}
-
-	for _, Cap in Caps do
-		local Denom : number = vector_dot(DirVec, Cap.Normal)
+	local function ConsiderCylinderCap(CapCenter : Vector3, CapNormal : vector)
+		local Denom : number = vector_dot(DirVec, CapNormal)
 
 		if abs(Denom) > 1e-8 then
-			local ToPlane : vector = ToNativeVector(Cap.Center - Origin)
-			local T : number = vector_dot(ToPlane, Cap.Normal) / Denom
+			local ToPlane : vector = ToNativeVector(CapCenter - Origin)
+			local T : number = vector_dot(ToPlane, CapNormal) / Denom
 
 			if T >= 0 then
 				local HitPoint : Vector3 = Origin + Direction * T
-				local ToHit : vector = ToNativeVector(HitPoint - Cap.Center)
+				local ToHit : vector = ToNativeVector(HitPoint - CapCenter)
 				local DistFromCenterSq : number = vector_dot(ToHit, ToHit)
 
 				if DistFromCenterSq <= Radius * Radius then
@@ -746,6 +689,9 @@ function Collision.RaycastAgainstCylinder(
 			end
 		end
 	end
+
+	ConsiderCylinderCap(SegmentA, -AxisDir)
+	ConsiderCylinderCap(SegmentB, AxisDir)
 
 	return BestT
 end
@@ -789,6 +735,13 @@ function Collision.QueryBoundingVolumeHierarchy<DataType>(
 	end
 
 	return BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox(Hierarchy, Minimum, Maximum)
+end
+
+function Collision.QueryBoundingVolumeHierarchyBroadPhase<DataType>(
+	Hierarchy : BoundingVolumeHierarchy<DataType>,
+	QueryBox : Box
+) : { DataType }
+	return Collision.QueryBoundingVolumeHierarchy(Hierarchy, QueryBox)
 end
 
 function Collision.QueryBoundingVolumeHierarchyExact<DataType>(
@@ -844,6 +797,14 @@ function Collision.QueryBoundingVolumeHierarchyWithSphere<DataType>(
 	return BoundingVolumeHierarchy.QuerySphere(Hierarchy, CenterVector, Radius)
 end
 
+function Collision.QueryBoundingVolumeHierarchyWithSphereBroadPhase<DataType>(
+	Hierarchy : BoundingVolumeHierarchy<DataType>,
+	Center : Vector3,
+	Radius : number
+) : { DataType }
+	return Collision.QueryBoundingVolumeHierarchyWithSphere(Hierarchy, Center, Radius)
+end
+
 function Collision.QueryBoundingVolumeHierarchyWithPoint<DataType>(
 	Hierarchy : BoundingVolumeHierarchy<DataType>,
 	Point : Vector3
@@ -884,6 +845,13 @@ function Collision.QueryBoundingVolumeHierarchyWithCapsule<DataType>(
 	return BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox(Hierarchy, Minimum, Maximum)
 end
 
+function Collision.QueryBoundingVolumeHierarchyWithCapsuleBroadPhase<DataType>(
+	Hierarchy : BoundingVolumeHierarchy<DataType>,
+	QueryCapsule : Capsule
+) : { DataType }
+	return Collision.QueryBoundingVolumeHierarchyWithCapsule(Hierarchy, QueryCapsule)
+end
+
 function Collision.QueryBoundingVolumeHierarchyWithCylinder<DataType>(
 	Hierarchy : BoundingVolumeHierarchy<DataType>,
 	QueryCylinder : Cylinder
@@ -905,6 +873,13 @@ function Collision.QueryBoundingVolumeHierarchyWithCylinder<DataType>(
 	return BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox(Hierarchy, Minimum, Maximum)
 end
 
+function Collision.QueryBoundingVolumeHierarchyWithCylinderBroadPhase<DataType>(
+	Hierarchy : BoundingVolumeHierarchy<DataType>,
+	QueryCylinder : Cylinder
+) : { DataType }
+	return Collision.QueryBoundingVolumeHierarchyWithCylinder(Hierarchy, QueryCylinder)
+end
+
 -- ─── Sphere collision tests ──────────────────────────────────────────────────
 
 function Collision.TestSphereAgainstSphere(SphereA : Sphere, SphereB : Sphere) : boolean
@@ -918,12 +893,28 @@ function Collision.TestSphereAgainstBoxTyped(TargetSphere : Sphere, TargetBox : 
 	return Collision.TestSphereAgainstBox(TargetSphere.Position, TargetSphere.Radius, TargetBox)
 end
 
+function Collision.TestBoxAgainstSphere(TargetBox : Box, TargetSphere : Sphere) : boolean
+	return Collision.TestSphereAgainstBoxTyped(TargetSphere, TargetBox)
+end
+
 function Collision.TestSphereAgainstCapsule(TargetSphere : Sphere, TargetCapsule : Capsule) : boolean
 	return Collision.TestCapsuleAgainstSphere(TargetCapsule, TargetSphere.Position, TargetSphere.Radius)
 end
 
+function Collision.TestBoxAgainstCapsule(TargetBox : Box, TargetCapsule : Capsule) : boolean
+	return Collision.TestCapsuleAgainstBox(TargetCapsule, TargetBox)
+end
+
 function Collision.TestSphereAgainstCylinder(TargetSphere : Sphere, TargetCylinder : Cylinder) : boolean
 	return Collision.TestCylinderAgainstSphere(TargetCylinder, TargetSphere.Position, TargetSphere.Radius)
+end
+
+function Collision.TestCapsuleAgainstCylinder(TargetCapsule : Capsule, TargetCylinder : Cylinder) : boolean
+	return Collision.TestCylinderAgainstCapsule(TargetCylinder, TargetCapsule)
+end
+
+function Collision.TestBoxAgainstCylinder(TargetBox : Box, TargetCylinder : Cylinder) : boolean
+	return Collision.TestCylinderAgainstBox(TargetCylinder, TargetBox)
 end
 
 function Collision.RaycastAgainstSphere(Origin : Vector3, Direction : Vector3, TargetSphere : Sphere) : number?
@@ -949,16 +940,38 @@ end
 
 -- ─── CollisionResult wrappers ─────────────────────────────────────────────────
 
-function Collision.TestBoxAgainstBoxResult(BoxA : Box, BoxB : Box) : CollisionResult
-	local Hit : boolean, Depth : number?, Normal : Vector3? =
-		SeparatingAxisTheorem.TestWithPenetration(
-			BoxA.CoordinateFrame, BoxA.Vertices, BoxA.Axes,
-			BoxB.CoordinateFrame, BoxB.Vertices, BoxB.Axes
-		)
-	if not Hit then
+function Collision.TestSphereAgainstSphereResult(SphereA : Sphere, SphereB : Sphere) : CollisionResult
+	local Difference : vector = ToNativeVector(SphereB.Position - SphereA.Position)
+	local DistanceSquared : number = vector_dot(Difference, Difference)
+	local CombinedRadius : number = SphereA.Radius + SphereB.Radius
+
+	if DistanceSquared > CombinedRadius * CombinedRadius then
 		return CollisionResult.Miss()
 	end
-	return CollisionResult.FromHit(Depth :: number, Normal)
+
+	local Distance : number = sqrt(DistanceSquared)
+	local Normal : Vector3
+	if Distance > 1e-8 then
+		Normal = Vector3_new(Difference.x / Distance, Difference.y / Distance, Difference.z / Distance)
+	else
+		Normal = Vector3_xAxis
+	end
+
+	return CollisionResult.FromHit(
+		CombinedRadius - Distance,
+		Normal,
+		SphereA.Position + Normal * SphereA.Radius,
+		SphereB.Position - Normal * SphereB.Radius
+	)
+end
+
+function Collision.TestBoxAgainstBoxResult(BoxA : Box, BoxB : Box) : CollisionResult
+	return ResultFromConvexPairWithGJK(
+		GetBoxSupportFunction(BoxA),
+		GetBoxSupportFunction(BoxB),
+		BoxA.Position,
+		BoxB.Position
+	)
 end
 
 function Collision.TestCapsuleAgainstCapsuleResult(CapsuleA : Capsule, CapsuleB : Capsule) : CollisionResult
@@ -970,13 +983,91 @@ function Collision.TestCapsuleAgainstCapsuleResult(CapsuleA : Capsule, CapsuleB 
 	return CollisionResult.FromHit(Depth, Normal, ContactA, ContactB)
 end
 
+function Collision.TestSphereAgainstBoxResult(TargetSphere : Sphere, TargetBox : Box) : CollisionResult
+	return ResultFromConvexPairWithGJK(
+		GetSphereSupportFunction(TargetSphere),
+		GetBoxSupportFunction(TargetBox),
+		TargetSphere.Position,
+		TargetBox.Position
+	)
+end
+
+function Collision.TestBoxAgainstSphereResult(TargetBox : Box, TargetSphere : Sphere) : CollisionResult
+	return FlipCollisionResult(Collision.TestSphereAgainstBoxResult(TargetSphere, TargetBox))
+end
+
+function Collision.TestSphereAgainstCapsuleResult(TargetSphere : Sphere, TargetCapsule : Capsule) : CollisionResult
+	return ResultFromConvexPairWithGJK(
+		GetSphereSupportFunction(TargetSphere),
+		GetCapsuleSupportFunction(TargetCapsule),
+		TargetSphere.Position,
+		TargetCapsule.Position
+	)
+end
+
+function Collision.TestCapsuleAgainstSphereResult(TargetCapsule : Capsule, TargetSphere : Sphere) : CollisionResult
+	return FlipCollisionResult(Collision.TestSphereAgainstCapsuleResult(TargetSphere, TargetCapsule))
+end
+
+function Collision.TestCapsuleAgainstBoxResult(TargetCapsule : Capsule, TargetBox : Box) : CollisionResult
+	return ResultFromConvexPairWithGJK(
+		GetCapsuleSupportFunction(TargetCapsule),
+		GetBoxSupportFunction(TargetBox),
+		TargetCapsule.Position,
+		TargetBox.Position
+	)
+end
+
+function Collision.TestBoxAgainstCapsuleResult(TargetBox : Box, TargetCapsule : Capsule) : CollisionResult
+	return FlipCollisionResult(Collision.TestCapsuleAgainstBoxResult(TargetCapsule, TargetBox))
+end
+
+function Collision.TestCylinderAgainstCapsuleResult(TargetCylinder : Cylinder, TargetCapsule : Capsule) : CollisionResult
+	return ResultFromConvexPairWithGJK(
+		GetCylinderSupportFunction(TargetCylinder),
+		GetCapsuleSupportFunction(TargetCapsule),
+		TargetCylinder.Position,
+		TargetCapsule.Position
+	)
+end
+
+function Collision.TestCapsuleAgainstCylinderResult(TargetCapsule : Capsule, TargetCylinder : Cylinder) : CollisionResult
+	return FlipCollisionResult(Collision.TestCylinderAgainstCapsuleResult(TargetCylinder, TargetCapsule))
+end
+
+function Collision.TestSphereAgainstCylinderResult(TargetSphere : Sphere, TargetCylinder : Cylinder) : CollisionResult
+	return ResultFromConvexPairWithGJK(
+		GetSphereSupportFunction(TargetSphere),
+		GetCylinderSupportFunction(TargetCylinder),
+		TargetSphere.Position,
+		TargetCylinder.Position
+	)
+end
+
+function Collision.TestCylinderAgainstSphereResult(TargetCylinder : Cylinder, TargetSphere : Sphere) : CollisionResult
+	return FlipCollisionResult(Collision.TestSphereAgainstCylinderResult(TargetSphere, TargetCylinder))
+end
+
+function Collision.TestCylinderAgainstBoxResult(TargetCylinder : Cylinder, TargetBox : Box) : CollisionResult
+	return ResultFromConvexPairWithGJK(
+		GetCylinderSupportFunction(TargetCylinder),
+		GetBoxSupportFunction(TargetBox),
+		TargetCylinder.Position,
+		TargetBox.Position
+	)
+end
+
+function Collision.TestBoxAgainstCylinderResult(TargetBox : Box, TargetCylinder : Cylinder) : CollisionResult
+	return FlipCollisionResult(Collision.TestCylinderAgainstBoxResult(TargetCylinder, TargetBox))
+end
+
 function Collision.TestCylinderAgainstCylinderResult(CylinderA : Cylinder, CylinderB : Cylinder) : CollisionResult
-	local Hit : boolean, Depth : number, Normal : Vector3?, ContactA : Vector3, ContactB : Vector3 =
-		Collision.TestCylinderAgainstCylinderWithPenetration(CylinderA, CylinderB)
-	if not Hit then
-		return CollisionResult.Miss()
-	end
-	return CollisionResult.FromHit(Depth, Normal, ContactA, ContactB)
+	return ResultFromConvexPairWithGJK(
+		GetCylinderSupportFunction(CylinderA),
+		GetCylinderSupportFunction(CylinderB),
+		CylinderA.Position,
+		CylinderB.Position
+	)
 end
 
 -- ─── BVH typed-sphere query ───────────────────────────────────────────────────
@@ -1059,6 +1150,65 @@ ShapeModule.SetDispatch({
 		end,
 		Sphere   = function(A : ShapeModule.Shape, B : ShapeModule.Shape) : boolean
 			return Collision.TestSphereAgainstSphere(A :: Sphere, B :: Sphere)
+		end,
+	},
+})
+
+ShapeModule.SetResultDispatch({
+	Box = {
+		Box      = function(A : ShapeModule.Shape, B : ShapeModule.Shape)
+			return Collision.TestBoxAgainstBoxResult(A :: Box, B :: Box)
+		end,
+		Capsule  = function(A : ShapeModule.Shape, B : ShapeModule.Shape)
+			return Collision.TestBoxAgainstCapsuleResult(A :: Box, B :: Capsule)
+		end,
+		Cylinder = function(A : ShapeModule.Shape, B : ShapeModule.Shape)
+			return Collision.TestBoxAgainstCylinderResult(A :: Box, B :: Cylinder)
+		end,
+		Sphere   = function(A : ShapeModule.Shape, B : ShapeModule.Shape)
+			return Collision.TestBoxAgainstSphereResult(A :: Box, B :: Sphere)
+		end,
+	},
+	Capsule = {
+		Box      = function(A : ShapeModule.Shape, B : ShapeModule.Shape)
+			return Collision.TestCapsuleAgainstBoxResult(A :: Capsule, B :: Box)
+		end,
+		Capsule  = function(A : ShapeModule.Shape, B : ShapeModule.Shape)
+			return Collision.TestCapsuleAgainstCapsuleResult(A :: Capsule, B :: Capsule)
+		end,
+		Cylinder = function(A : ShapeModule.Shape, B : ShapeModule.Shape)
+			return Collision.TestCapsuleAgainstCylinderResult(A :: Capsule, B :: Cylinder)
+		end,
+		Sphere   = function(A : ShapeModule.Shape, B : ShapeModule.Shape)
+			return Collision.TestCapsuleAgainstSphereResult(A :: Capsule, B :: Sphere)
+		end,
+	},
+	Cylinder = {
+		Box      = function(A : ShapeModule.Shape, B : ShapeModule.Shape)
+			return Collision.TestCylinderAgainstBoxResult(A :: Cylinder, B :: Box)
+		end,
+		Capsule  = function(A : ShapeModule.Shape, B : ShapeModule.Shape)
+			return Collision.TestCylinderAgainstCapsuleResult(A :: Cylinder, B :: Capsule)
+		end,
+		Cylinder = function(A : ShapeModule.Shape, B : ShapeModule.Shape)
+			return Collision.TestCylinderAgainstCylinderResult(A :: Cylinder, B :: Cylinder)
+		end,
+		Sphere   = function(A : ShapeModule.Shape, B : ShapeModule.Shape)
+			return Collision.TestCylinderAgainstSphereResult(A :: Cylinder, B :: Sphere)
+		end,
+	},
+	Sphere = {
+		Box      = function(A : ShapeModule.Shape, B : ShapeModule.Shape)
+			return Collision.TestSphereAgainstBoxResult(A :: Sphere, B :: Box)
+		end,
+		Capsule  = function(A : ShapeModule.Shape, B : ShapeModule.Shape)
+			return Collision.TestSphereAgainstCapsuleResult(A :: Sphere, B :: Capsule)
+		end,
+		Cylinder = function(A : ShapeModule.Shape, B : ShapeModule.Shape)
+			return Collision.TestSphereAgainstCylinderResult(A :: Sphere, B :: Cylinder)
+		end,
+		Sphere   = function(A : ShapeModule.Shape, B : ShapeModule.Shape)
+			return Collision.TestSphereAgainstSphereResult(A :: Sphere, B :: Sphere)
 		end,
 	},
 })

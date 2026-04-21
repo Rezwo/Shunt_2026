@@ -3,6 +3,7 @@
 --!native
 
 local PointToWorldSpace : (CFrame, ...Vector3) -> ...Vector3 = (CFrame.identity.PointToWorldSpace :: any)
+local table_freeze = table.freeze
 
 local Vector3_new : (number, number, number) -> Vector3 = Vector3.new
 local Vector3_xAxis : Vector3 = Vector3.xAxis
@@ -51,6 +52,7 @@ export type Capsule = CapsuleData & {
 	Update : (self : Capsule, CoordinateFrame : CFrame, Height : number?, Radius : number?) -> (),
 	UpdateCoordinateFrame : (self : Capsule, CoordinateFrame : CFrame) -> (),
 	Clone : (self : Capsule) -> Capsule,
+	Snapshot : (self : Capsule) -> ReadonlyCapsule,
 	Freeze : (self : Capsule) -> ReadonlyCapsule,
 }
 
@@ -63,6 +65,7 @@ type CapsuleImplementation = {
 	Update : (self : Capsule, CoordinateFrame : CFrame, Height : number?, Radius : number?) -> (),
 	UpdateCoordinateFrame : (self : Capsule, CoordinateFrame : CFrame) -> (),
 	Clone : (self : Capsule) -> Capsule,
+	Snapshot : (self : Capsule) -> ReadonlyCapsule,
 	Freeze : (self : Capsule) -> ReadonlyCapsule,
 }
 
@@ -171,9 +174,21 @@ function Capsule:Clone() : Capsule
 	return Capsule.New(self.CoordinateFrame, self.Height, self.Radius)
 end
 
-function Capsule:Freeze() : ReadonlyCapsule
-	local Snapshot : ReadonlyCapsule = self :: any
+function Capsule:Snapshot() : ReadonlyCapsule
+	local Snapshot : ReadonlyCapsule = table_freeze({
+		CoordinateFrame = self.CoordinateFrame,
+		Height = self.Height,
+		Radius = self.Radius,
+		Position = self.Position,
+		PointA = self.PointA,
+		PointB = self.PointB,
+		BoundingRadius = self.BoundingRadius,
+	}) :: any
 	return Snapshot
+end
+
+function Capsule:Freeze() : ReadonlyCapsule
+	return self:Snapshot()
 end
 
 return Capsule

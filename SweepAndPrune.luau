@@ -7,9 +7,10 @@ local Box = require(script.Parent.Box)
 local floor : (number) -> number = math.floor
 local sqrt : (number) -> number = math.sqrt
 
-local table_insert : <T>(t: {T}, v: T) -> () = table.insert
-local table_remove : <T>(t: {T}, pos: number) -> T = table.remove :: any
-local table_clear : <T>(t: {T}) -> () = table.clear
+local table_create = table.create
+local table_insert : <T>(t: { T }, v: T) -> () = table.insert
+local table_remove : <T>(t: { T }, pos: number) -> T = table.remove :: any
+local table_clear : <T>(t: { T }) -> () = table.clear
 
 type Endpoint = {
 	Value : number,
@@ -18,20 +19,22 @@ type Endpoint = {
 	AxisPosition : number,
 }
 
-type Record = {
-	Data : any,
+type Record<DataType> = {
+	Data : DataType,
 	Id : number,
+	Box : Box.Box,
 	MinEndpoints : { Endpoint },
 	MaxEndpoints : { Endpoint },
-	OverlapCount : { number },
 }
 
 export type SweepAndPruneData<DataType> = {
 	Axes : { { Endpoint } },
-	Records : { [any] : Record },
+	Records : { [any] : Record<DataType> },
 	ActivePairs : { [number] : boolean },
 	NextId : number,
-	IdToRecord : { [number] : Record },
+	IdToRecord : { [number] : Record<DataType> },
+	PairCount : number,
+	ActiveIds : { [number] : boolean },
 }
 
 export type SweepAndPrune<DataType> = SweepAndPruneData<DataType> & {
@@ -65,6 +68,7 @@ local function GeneratePairKey(IdA : number, IdB : number) : number
 	if IdA < IdB then
 		return CantorPair(IdA, IdB)
 	end
+
 	return CantorPair(IdB, IdA)
 end
 
@@ -82,124 +86,82 @@ local function GetAxisMinMax(SourceBox : Box.Box, Axis : number) : (number, numb
 	elseif Axis == 2 then
 		return SourceBox.AABBMin.Y, SourceBox.AABBMax.Y
 	end
+
 	return SourceBox.AABBMin.Z, SourceBox.AABBMax.Z
 end
 
-local function CheckAxisOverlap(RecordA : Record, RecordB : Record, Axis : number) : boolean
+local function EndpointLessThan(A : Endpoint, B : Endpoint) : boolean
+	if A.Value ~= B.Value then
+		return A.Value < B.Value
+	end
+
+	if A.IsMin ~= B.IsMin then
+		return A.IsMin and not B.IsMin
+	end
+
+	return A.ObjectId < B.ObjectId
+end
+
+local function RefreshAxisPositions(Endpoints : { Endpoint })
+	for Index : number = 1, #Endpoints do
+		Endpoints[Index].AxisPosition = Index
+	end
+end
+
+local function SortAxis(Endpoints : { Endpoint })
+	for Index : number = 2, #Endpoints do
+		local Current : Endpoint = Endpoints[Index]
+		local Position : number = Index - 1
+
+		while Position >= 1 and EndpointLessThan(Current, Endpoints[Position]) do
+			Endpoints[Position + 1] = Endpoints[Position]
+			Position -= 1
+		end
+
+		Endpoints[Position + 1] = Current
+	end
+
+	RefreshAxisPositions(Endpoints)
+end
+
+local function CheckAxisOverlap<RecordType>(RecordA : Record<RecordType>, RecordB : Record<RecordType>, Axis : number) : boolean
 	return RecordA.MinEndpoints[Axis].Value <= RecordB.MaxEndpoints[Axis].Value
 		and RecordB.MinEndpoints[Axis].Value <= RecordA.MaxEndpoints[Axis].Value
 end
 
-local function CheckFullOverlap(RecordA : Record, RecordB : Record) : boolean
-	return RecordA.MinEndpoints[1].Value <= RecordB.MaxEndpoints[1].Value
-		and RecordB.MinEndpoints[1].Value <= RecordA.MaxEndpoints[1].Value
-		and RecordA.MinEndpoints[2].Value <= RecordB.MaxEndpoints[2].Value
-		and RecordB.MinEndpoints[2].Value <= RecordA.MaxEndpoints[2].Value
-		and RecordA.MinEndpoints[3].Value <= RecordB.MaxEndpoints[3].Value
-		and RecordB.MinEndpoints[3].Value <= RecordA.MaxEndpoints[3].Value
-end
+local function RebuildPairs<DataType>(self : SweepAndPrune<DataType>)
+	table_clear(self.ActivePairs)
+	table_clear(self.ActiveIds)
 
-local function BinarySearchInsertPosition(Endpoints : { Endpoint }, TargetValue : number) : number
-	local Low : number = 1
-	local High : number = #Endpoints + 1
-	while Low < High do
-		local Mid : number = floor((Low + High) / 2)
-		if Endpoints[Mid].Value < TargetValue then
-			Low = Mid + 1
+	local PairCount : number = 0
+	local SortedAxis : { Endpoint } = self.Axes[1]
+
+	for Index : number = 1, #SortedAxis do
+		local Endpoint : Endpoint = SortedAxis[Index]
+		if Endpoint.IsMin then
+			local RecordA : Record<DataType> = self.IdToRecord[Endpoint.ObjectId]
+
+			for OtherId : number in self.ActiveIds do
+				local RecordB : Record<DataType>? = self.IdToRecord[OtherId]
+				if RecordB ~= nil
+					and CheckAxisOverlap(RecordA, RecordB, 2)
+					and CheckAxisOverlap(RecordA, RecordB, 3)
+				then
+					local PairKey : number = GeneratePairKey(RecordA.Id, RecordB.Id)
+					if self.ActivePairs[PairKey] == nil then
+						self.ActivePairs[PairKey] = true
+						PairCount += 1
+					end
+				end
+			end
+
+			self.ActiveIds[Endpoint.ObjectId] = true
 		else
-			High = Mid
-		end
-	end
-	return Low
-end
-
-local function InsertEndpointAt(Endpoints : { Endpoint }, Position : number, Ep : Endpoint)
-	table_insert(Endpoints, Position, Ep :: any)
-	Ep.AxisPosition = Position
-	for Index : number = Position + 1, #Endpoints do
-		Endpoints[Index].AxisPosition = Index
-	end
-end
-
-local function RemoveEndpointAt(Endpoints : { Endpoint }, Position : number)
-	table_remove(Endpoints, Position)
-	for Index : number = Position, #Endpoints do
-		Endpoints[Index].AxisPosition = Index
-	end
-end
-
-local function BubbleEndpoint(
-	PairsSet : { [number] : boolean },
-	RecordMap : { [number] : Record },
-	Endpoints : { Endpoint },
-	Ep : Endpoint,
-	Axis : number
-)
-	local Position : number = Ep.AxisPosition
-	local CurrentValue : number = Ep.Value
-
-	while Position > 1 do
-		local Previous : Endpoint = Endpoints[Position - 1]
-		if Previous.Value <= CurrentValue then
-			break
-		end
-
-		Endpoints[Position] = Previous
-		Endpoints[Position - 1] = Ep
-		Previous.AxisPosition = Position
-		Position -= 1
-		Ep.AxisPosition = Position
-
-		if Ep.ObjectId ~= Previous.ObjectId then
-			if Ep.IsMin and not Previous.IsMin then
-				local RecA : Record = RecordMap[Ep.ObjectId]
-				local RecB : Record = RecordMap[Previous.ObjectId]
-				RecA.OverlapCount[Axis] += 1
-				RecB.OverlapCount[Axis] += 1
-				if CheckFullOverlap(RecA, RecB) then
-					PairsSet[GeneratePairKey(Ep.ObjectId, Previous.ObjectId)] = true
-				end
-			elseif not Ep.IsMin and Previous.IsMin then
-				local RecA : Record = RecordMap[Ep.ObjectId]
-				local RecB : Record = RecordMap[Previous.ObjectId]
-				RecA.OverlapCount[Axis] -= 1
-				RecB.OverlapCount[Axis] -= 1
-				PairsSet[GeneratePairKey(Ep.ObjectId, Previous.ObjectId)] = nil
-			end
+			self.ActiveIds[Endpoint.ObjectId] = nil
 		end
 	end
 
-	local Count : number = #Endpoints
-	while Position < Count do
-		local Next : Endpoint = Endpoints[Position + 1]
-		if CurrentValue <= Next.Value then
-			break
-		end
-
-		Endpoints[Position] = Next
-		Endpoints[Position + 1] = Ep
-		Next.AxisPosition = Position
-		Position += 1
-		Ep.AxisPosition = Position
-
-		if Ep.ObjectId ~= Next.ObjectId then
-			if Ep.IsMin and not Next.IsMin then
-				local RecA : Record = RecordMap[Ep.ObjectId]
-				local RecB : Record = RecordMap[Next.ObjectId]
-				RecA.OverlapCount[Axis] -= 1
-				RecB.OverlapCount[Axis] -= 1
-				PairsSet[GeneratePairKey(Ep.ObjectId, Next.ObjectId)] = nil
-			elseif not Ep.IsMin and Next.IsMin then
-				local RecA : Record = RecordMap[Ep.ObjectId]
-				local RecB : Record = RecordMap[Next.ObjectId]
-				RecA.OverlapCount[Axis] += 1
-				RecB.OverlapCount[Axis] += 1
-				if CheckFullOverlap(RecA, RecB) then
-					PairsSet[GeneratePairKey(Ep.ObjectId, Next.ObjectId)] = true
-				end
-			end
-		end
-	end
+	self.PairCount = PairCount
 end
 
 function SweepAndPrune.New<DataType>() : SweepAndPrune<DataType>
@@ -209,6 +171,8 @@ function SweepAndPrune.New<DataType>() : SweepAndPrune<DataType>
 	self.ActivePairs = {}
 	self.NextId = 1
 	self.IdToRecord = {}
+	self.PairCount = 0
+	self.ActiveIds = {}
 	return self
 end
 
@@ -216,142 +180,107 @@ function SweepAndPrune:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
 	local Id : number = self.NextId
 	self.NextId = Id + 1
 
-	local MinEndpoints : { Endpoint } = {} :: { Endpoint }
-	local MaxEndpoints : { Endpoint } = {} :: { Endpoint }
+	local MinEndpoints : { Endpoint } = table_create(3) :: { Endpoint }
+	local MaxEndpoints : { Endpoint } = table_create(3) :: { Endpoint }
 
-	local NewRecord : Record = {
+	local NewRecord : Record<DataType> = {
 		Data = Data,
 		Id = Id,
+		Box = SourceBox,
 		MinEndpoints = MinEndpoints,
 		MaxEndpoints = MaxEndpoints,
-		OverlapCount = { 0, 0, 0 },
 	}
 
 	for Axis : number = 1, 3 do
 		local MinValue : number, MaxValue : number = GetAxisMinMax(SourceBox, Axis)
 
-		local MinEp : Endpoint = {
+		local MinEndpoint : Endpoint = {
 			Value = MinValue,
 			ObjectId = Id,
 			IsMin = true,
 			AxisPosition = 0,
 		}
 
-		local MaxEp : Endpoint = {
+		local MaxEndpoint : Endpoint = {
 			Value = MaxValue,
 			ObjectId = Id,
 			IsMin = false,
 			AxisPosition = 0,
 		}
 
-		MinEndpoints[Axis] = MinEp
-		MaxEndpoints[Axis] = MaxEp
+		MinEndpoints[Axis] = MinEndpoint
+		MaxEndpoints[Axis] = MaxEndpoint
 
 		local Endpoints : { Endpoint } = self.Axes[Axis]
-
-		local MinPosition : number = BinarySearchInsertPosition(Endpoints, MinValue)
-		InsertEndpointAt(Endpoints, MinPosition, MinEp)
-
-		local MaxPosition : number = BinarySearchInsertPosition(Endpoints, MaxValue)
-		InsertEndpointAt(Endpoints, MaxPosition, MaxEp)
+		table_insert(Endpoints, MinEndpoint)
+		table_insert(Endpoints, MaxEndpoint)
+		SortAxis(Endpoints)
 	end
 
 	self.Records[Data] = NewRecord
 	self.IdToRecord[Id] = NewRecord
 
-	for _, OtherRecord in self.Records do
-		if OtherRecord.Id == Id then
-			continue
-		end
-
-		local AllOverlap : boolean = true
-		for Axis : number = 1, 3 do
-			if CheckAxisOverlap(NewRecord, OtherRecord, Axis) then
-				NewRecord.OverlapCount[Axis] += 1
-				OtherRecord.OverlapCount[Axis] += 1
-			else
-				AllOverlap = false
-			end
-		end
-
-		if AllOverlap then
-			self.ActivePairs[GeneratePairKey(Id, OtherRecord.Id)] = true
-		end
-	end
+	RebuildPairs(self)
 end
 
 function SweepAndPrune:Remove<DataType>(Data : DataType)
-	local TargetRecord : Record = self.Records[Data]
-	if not TargetRecord then
+	local TargetRecord : Record<DataType>? = self.Records[Data]
+	if TargetRecord == nil then
 		return
-	end
-
-	local RemovedId : number = TargetRecord.Id
-
-	for _, OtherRecord in self.Records do
-		if OtherRecord.Id == RemovedId then
-			continue
-		end
-
-		for Axis : number = 1, 3 do
-			if CheckAxisOverlap(TargetRecord, OtherRecord, Axis) then
-				OtherRecord.OverlapCount[Axis] -= 1
-			end
-		end
-
-		self.ActivePairs[GeneratePairKey(RemovedId, OtherRecord.Id)] = nil
 	end
 
 	for Axis : number = 1, 3 do
 		local Endpoints : { Endpoint } = self.Axes[Axis]
-		local MinPosition : number = TargetRecord.MinEndpoints[Axis].AxisPosition
 		local MaxPosition : number = TargetRecord.MaxEndpoints[Axis].AxisPosition
+		local MinPosition : number = TargetRecord.MinEndpoints[Axis].AxisPosition
 
 		if MaxPosition > MinPosition then
-			RemoveEndpointAt(Endpoints, MaxPosition)
-			RemoveEndpointAt(Endpoints, MinPosition)
+			table_remove(Endpoints, MaxPosition)
+			table_remove(Endpoints, MinPosition)
 		else
-			RemoveEndpointAt(Endpoints, MinPosition)
-			RemoveEndpointAt(Endpoints, MaxPosition)
+			table_remove(Endpoints, MinPosition)
+			table_remove(Endpoints, MaxPosition)
 		end
+
+		RefreshAxisPositions(Endpoints)
 	end
 
 	self.Records[Data] = nil
-	self.IdToRecord[RemovedId] = nil
+	self.IdToRecord[TargetRecord.Id] = nil
+
+	RebuildPairs(self)
 end
 
 function SweepAndPrune:Update<DataType>(Data : DataType, NewBox : Box.Box)
-	local TargetRecord : Record = self.Records[Data]
-	if not TargetRecord then
+	local TargetRecord : Record<DataType>? = self.Records[Data]
+	if TargetRecord == nil then
 		return
 	end
+
+	TargetRecord.Box = NewBox
 
 	for Axis : number = 1, 3 do
 		local MinValue : number, MaxValue : number = GetAxisMinMax(NewBox, Axis)
 		TargetRecord.MinEndpoints[Axis].Value = MinValue
 		TargetRecord.MaxEndpoints[Axis].Value = MaxValue
+		SortAxis(self.Axes[Axis])
 	end
 
-	local PairsSet : { [number] : boolean } = self.ActivePairs
-	local RecordMap : { [number] : Record } = self.IdToRecord
-
-	for Axis : number = 1, 3 do
-		local Endpoints : { Endpoint } = self.Axes[Axis]
-		BubbleEndpoint(PairsSet, RecordMap, Endpoints, TargetRecord.MinEndpoints[Axis], Axis)
-		BubbleEndpoint(PairsSet, RecordMap, Endpoints, TargetRecord.MaxEndpoints[Axis], Axis)
-	end
+	RebuildPairs(self)
 end
 
 function SweepAndPrune:GetPairs<DataType>() : { { DataType } }
-	local Results : { { DataType } } = {}
-	local RecordMap : { [number] : Record } = self.IdToRecord
+	local Results : { { DataType } } = table_create(self.PairCount) :: { { DataType } }
+	local ResultCount : number = 0
 
-	for Key : number in self.ActivePairs do
-		local IdA : number, IdB : number = DecodePairKey(Key)
-		local RecordA : Record? = RecordMap[IdA]
-		local RecordB : Record? = RecordMap[IdB]
+	for PairKey : number in self.ActivePairs do
+		local IdA : number, IdB : number = DecodePairKey(PairKey)
+		local RecordA : Record<DataType>? = self.IdToRecord[IdA]
+		local RecordB : Record<DataType>? = self.IdToRecord[IdB]
+
 		if RecordA ~= nil and RecordB ~= nil then
-			table_insert(Results, { RecordA.Data, RecordB.Data })
+			ResultCount += 1
+			Results[ResultCount] = { RecordA.Data, RecordB.Data }
 		end
 	end
 
@@ -363,15 +292,13 @@ function SweepAndPrune:Clear<DataType>()
 	table_clear(self.Records)
 	table_clear(self.ActivePairs)
 	table_clear(self.IdToRecord)
+	table_clear(self.ActiveIds)
 	self.NextId = 1
+	self.PairCount = 0
 end
 
 function SweepAndPrune:GetPairCount<DataType>() : number
-	local Count : number = 0
-	for _ in self.ActivePairs do
-		Count += 1
-	end
-	return Count
+	return self.PairCount
 end
 
 return SweepAndPrune

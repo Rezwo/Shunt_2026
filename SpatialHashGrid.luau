@@ -6,20 +6,11 @@ local Box = require(script.Parent.Box)
 local SeparatingAxisTheorem = require(script.Parent.SeparatingAxisTheorem)
 
 local table_create = table.create
-local table_insert : <T>(t: {T}, v: T) -> () = table.insert
-local table_remove = table.remove
-local table_clear : <T>(t: {T}) -> () = table.clear
-local vector_dot : (vector, vector) -> number = vector.dot
+local table_insert : <T>(t: { T }, v: T) -> () = table.insert
+local table_remove : <T>(t: { T }, pos: number) -> T = table.remove :: any
+local table_clear : <T>(t: { T }) -> () = table.clear
 
-local SeenBuffer : { [any] : boolean } = {}
-local VisitedBuffer : { any } = {}
-
-local HASH_PRIME_X : number = 73856093
-local HASH_PRIME_Y : number = 19349663
-local HASH_PRIME_Z : number = 83492791
-local HASH_MOD : number = 1000003
-
-type CellKey = number
+type CellKey = string
 
 type CellEntry<DataType> = {
 	Box : Box.Box,
@@ -29,6 +20,9 @@ type CellEntry<DataType> = {
 export type SpatialHashGridData<DataType> = {
 	CellSize : number,
 	Cells : { [CellKey] : { CellEntry<DataType> } },
+	CellCount : number,
+	SeenScratch : { [any] : boolean },
+	VisitedScratch : { any },
 }
 
 export type SpatialHashGrid<DataType> = SpatialHashGridData<DataType> & {
@@ -55,11 +49,18 @@ local SpatialHashGrid : SpatialHashGridImplementation = {} :: SpatialHashGridImp
 SpatialHashGrid.__index = SpatialHashGrid
 
 local function GenerateCellKey(CellX : number, CellY : number, CellZ : number) : CellKey
-	local HashX : number = CellX * HASH_PRIME_X
-	local HashY : number = CellY * HASH_PRIME_Y
-	local HashZ : number = CellZ * HASH_PRIME_Z
-	local Combined : number = bit32.bxor(bit32.bxor(HashX, HashY), HashZ)
-	return Combined % HASH_MOD
+	return `{CellX},{CellY},{CellZ}`
+end
+
+local function ClearScratch<DataType>(self : SpatialHashGrid<DataType>, VisitedCount : number)
+	local Seen = self.SeenScratch
+	local Visited = self.VisitedScratch
+
+	for Index : number = 1, VisitedCount do
+		local Data = Visited[Index]
+		Seen[Data] = nil
+		Visited[Index] = nil
+	end
 end
 
 function SpatialHashGrid.New<DataType>(CellSize : number) : SpatialHashGrid<DataType>
@@ -67,6 +68,8 @@ function SpatialHashGrid.New<DataType>(CellSize : number) : SpatialHashGrid<Data
 	self.CellSize = CellSize
 	self.Cells = {}
 	self.CellCount = 0
+	self.SeenScratch = {}
+	self.VisitedScratch = table_create(64) :: { any }
 	return self
 end
 
@@ -154,19 +157,23 @@ function SpatialHashGrid:Query<DataType>(QueryBox : Box.Box) : { DataType }
 	local MaxCZ : number = Maximum.Z // CellSize
 
 	local Results : { DataType } = table_create(32) :: { DataType }
-	local Seen = SeenBuffer
+	local Seen = self.SeenScratch
+	local Visited = self.VisitedScratch
+	local VisitedCount : number = 0
 
 	for CellX : number = MinCX, MaxCX do
 		for CellY : number = MinCY, MaxCY do
 			for CellZ : number = MinCZ, MaxCZ do
-				local Key : CellKey = GenerateCellKey(CellX, CellY, CellZ)
-				local Cell : { CellEntry<DataType> }? = self.Cells[Key]
+				local Cell : { CellEntry<DataType> }? = self.Cells[GenerateCellKey(CellX, CellY, CellZ)]
 
 				if Cell ~= nil then
-					for _, Entry in Cell do
+					for Index : number = 1, #Cell do
+						local Entry : CellEntry<DataType> = Cell[Index]
 						if not Seen[Entry.Data] then
 							Seen[Entry.Data] = true
-							table_insert(Results, Entry.Data)
+							VisitedCount += 1
+							Visited[VisitedCount] = Entry.Data
+							Results[#Results + 1] = Entry.Data
 						end
 					end
 				end
@@ -174,10 +181,7 @@ function SpatialHashGrid:Query<DataType>(QueryBox : Box.Box) : { DataType }
 		end
 	end
 
-	for _, Data in Results do
-		Seen[Data] = nil
-	end
-
+	ClearScratch(self, VisitedCount)
 	return Results
 end
 
@@ -195,64 +199,57 @@ function SpatialHashGrid:QueryExact<DataType>(QueryBox : Box.Box) : { DataType }
 	local MaxCZ : number = Maximum.Z // CellSize
 
 	local Results : { DataType } = table_create(32) :: { DataType }
-	local Visited = VisitedBuffer
+	local Seen = self.SeenScratch
+	local Visited = self.VisitedScratch
 	local VisitedCount : number = 0
-	local Seen = SeenBuffer
 
-	local QMinX : number = QueryBox.AABBMin.X
-	local QMinY : number = QueryBox.AABBMin.Y
-	local QMinZ : number = QueryBox.AABBMin.Z
-	local QMaxX : number = QueryBox.AABBMax.X
-	local QMaxY : number = QueryBox.AABBMax.Y
-	local QMaxZ : number = QueryBox.AABBMax.Z
-	local QBR : number = QueryBox.BoundingRadius
-	local QPosVec : vector = QueryBox.PositionVec
-	local QHalf : Vector3 = QueryBox.HalfSize
-	local QXAxis : vector = QueryBox.XAxis
-	local QYAxis : vector = QueryBox.YAxis
-	local QZAxis : vector = QueryBox.ZAxis
-	local QHx : number = QHalf.X
-	local QHy : number = QHalf.Y
-	local QHz : number = QHalf.Z
+	local QueryMinX : number = QueryBox.AABBMin.X
+	local QueryMinY : number = QueryBox.AABBMin.Y
+	local QueryMinZ : number = QueryBox.AABBMin.Z
+	local QueryMaxX : number = QueryBox.AABBMax.X
+	local QueryMaxY : number = QueryBox.AABBMax.Y
+	local QueryMaxZ : number = QueryBox.AABBMax.Z
+	local QueryBoundingRadius : number = QueryBox.BoundingRadius
+	local QueryPosition : vector = QueryBox.PositionVec
+	local QueryHalf : Vector3 = QueryBox.HalfSize
+	local QueryXAxis : vector = QueryBox.XAxis
+	local QueryYAxis : vector = QueryBox.YAxis
+	local QueryZAxis : vector = QueryBox.ZAxis
 
 	for CellX : number = MinCX, MaxCX do
 		for CellY : number = MinCY, MaxCY do
 			for CellZ : number = MinCZ, MaxCZ do
-				local Key : CellKey = GenerateCellKey(CellX, CellY, CellZ)
-				local Cell : { CellEntry<DataType> }? = self.Cells[Key]
+				local Cell : { CellEntry<DataType> }? = self.Cells[GenerateCellKey(CellX, CellY, CellZ)]
 
 				if Cell ~= nil then
-					for _, Entry in Cell do
-						local OtherBox = Entry.Box
+					for Index : number = 1, #Cell do
+						local Entry : CellEntry<DataType> = Cell[Index]
 						if not Seen[Entry.Data] then
 							Seen[Entry.Data] = true
 							VisitedCount += 1
 							Visited[VisitedCount] = Entry.Data
 
-							local OPosVec : vector = OtherBox.PositionVec
-							local DiffX : number = QPosVec.x - OPosVec.x
-							local DiffY : number = QPosVec.y - OPosVec.y
-							local DiffZ : number = QPosVec.z - OPosVec.z
-							local DistSq : number = DiffX*DiffX + DiffY*DiffY + DiffZ*DiffZ
-							local CR : number = QBR + OtherBox.BoundingRadius
+							local OtherBox : Box.Box = Entry.Box
+							local Offset : vector = QueryPosition - OtherBox.PositionVec
+							local CombinedRadius : number = QueryBoundingRadius + OtherBox.BoundingRadius
 
-							if DistSq <= CR * CR then
-								local OMin : Vector3 = OtherBox.AABBMin
-								local OMax : Vector3 = OtherBox.AABBMax
+							if vector.dot(Offset, Offset) <= CombinedRadius * CombinedRadius then
+								local OtherMin : Vector3 = OtherBox.AABBMin
+								local OtherMax : Vector3 = OtherBox.AABBMax
 
-								if QMaxX >= OMin.X and QMinX <= OMax.X
-									and QMaxY >= OMin.Y and QMinY <= OMax.Y
-									and QMaxZ >= OMin.Z and QMinZ <= OMax.Z
+								if QueryMaxX >= OtherMin.X and QueryMinX <= OtherMax.X
+									and QueryMaxY >= OtherMin.Y and QueryMinY <= OtherMax.Y
+									and QueryMaxZ >= OtherMin.Z and QueryMinZ <= OtherMax.Z
 								then
-									local OHalf : Vector3 = OtherBox.HalfSize
+									local OtherHalf : Vector3 = OtherBox.HalfSize
 									if SeparatingAxisTheorem.TestBoxBoxFast(
 										OtherBox.XAxis, OtherBox.YAxis, OtherBox.ZAxis,
-										OHalf.X, OHalf.Y, OHalf.Z,
-										QXAxis, QYAxis, QZAxis,
-										QHx, QHy, QHz,
-										DiffX, DiffY, DiffZ
-										) then
-										table_insert(Results, Entry.Data)
+										OtherHalf.X, OtherHalf.Y, OtherHalf.Z,
+										QueryXAxis, QueryYAxis, QueryZAxis,
+										QueryHalf.X, QueryHalf.Y, QueryHalf.Z,
+										Offset.x, Offset.y, Offset.z
+									) then
+										Results[#Results + 1] = Entry.Data
 									end
 								end
 							end
@@ -263,16 +260,14 @@ function SpatialHashGrid:QueryExact<DataType>(QueryBox : Box.Box) : { DataType }
 		end
 	end
 
-	for I : number = 1, VisitedCount do
-		Seen[Visited[I]] = nil
-		Visited[I] = nil
-	end
-
+	ClearScratch(self, VisitedCount)
 	return Results
 end
 
 function SpatialHashGrid:Clear<DataType>()
 	table_clear(self.Cells)
+	table_clear(self.SeenScratch)
+	table_clear(self.VisitedScratch)
 	self.CellCount = 0
 end
 

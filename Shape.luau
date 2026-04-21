@@ -17,8 +17,10 @@ export type SphereShape = Sphere.Sphere & {Kind : "Sphere"}
 export type Shape = BoxShape | CapsuleShape | CylinderShape | SphereShape
 
 type TestFn = (Shape, Shape) -> boolean
+type ResultFn = (Shape, Shape) -> any
 
 local DispatchTable : {[string] : {[string] : TestFn}} = {}
+local ResultDispatchTable : {[string] : {[string] : ResultFn}} = {}
 
 local ShapeModule = {}
 
@@ -93,6 +95,10 @@ function ShapeModule.SetDispatch(Table : {[string] : {[string] : TestFn}})
 	DispatchTable = Table
 end
 
+function ShapeModule.SetResultDispatch(Table : {[string] : {[string] : ResultFn}})
+	ResultDispatchTable = Table
+end
+
 -- Dispatches to the correct collision test based on the Kind discriminant of each shape.
 -- Luau narrows union members via `if shape.Kind == "Box"` checks in calling code.
 function ShapeModule.TestShapeAgainstShape(A : Shape, B : Shape) : boolean
@@ -104,6 +110,20 @@ function ShapeModule.TestShapeAgainstShape(A : Shape, B : Shape) : boolean
 	if Fn == nil then
 		return false
 	end
+	return Fn(A, B)
+end
+
+function ShapeModule.TestShapeAgainstShapeResult(A : Shape, B : Shape)
+	local Row = ResultDispatchTable[A.Kind]
+	if Row == nil then
+		return nil
+	end
+
+	local Fn = Row[B.Kind]
+	if Fn == nil then
+		return nil
+	end
+
 	return Fn(A, B)
 end
 

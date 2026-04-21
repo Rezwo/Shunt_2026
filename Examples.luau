@@ -9,8 +9,10 @@
 	- Mixed shape collisions
 	- Separating Axis Theorem direct usage
 	- Spatial Hash Grid broad-phase
+	- Sweep and prune broad-phase
 	- Bounding Volume Hierarchy queries
 	- Raycasting (box, capsule, cylinder)
+	- Generic shape result queries backed by GJK/EPA
 	- Penetration depth calculation
 	- Debug visualization
 ]]
@@ -698,6 +700,80 @@ local function BoundingVolumeHierarchyVersusSpatialHashGridComparison() : ()
 end
 
 --============================================================================
+-- Sweep and Prune Example
+--============================================================================
+
+local function SweepAndPruneExample() : ()
+	print("\n=== Sweep and Prune Example ===\n")
+
+	local BroadPhase : Collision.SweepAndPrune<string> = Collision.SweepAndPrune.New()
+	local BoxA : Collision.Box = Collision.Box.New(CFrame.new(-3, 120, 0), Vector3.new(4, 4, 4))
+	local BoxB : Collision.Box = Collision.Box.New(CFrame.new(0.5, 120, 0), Vector3.new(4, 4, 4))
+	local BoxC : Collision.Box = Collision.Box.New(CFrame.new(8, 120, 0), Vector3.new(4, 4, 4))
+
+	BroadPhase:Insert(BoxA, "A")
+	BroadPhase:Insert(BoxB, "B")
+	BroadPhase:Insert(BoxC, "C")
+
+	local Pairs : { { string } } = BroadPhase:GetPairs()
+	print(`Initial pair count: {BroadPhase:GetPairCount()}`)
+	for _, Pair in Pairs do
+		print(`  Pair: {Pair[1]} x {Pair[2]}`)
+	end
+
+	Debug.DrawBox(BoxA, Color3.fromRGB(0, 162, 255))
+	Debug.DrawBox(BoxB, Color3.fromRGB(255, 170, 0))
+	Debug.DrawBox(BoxC, NOT_COLLIDING_COLOR)
+
+	BoxC:UpdateCoordinateFrame(CFrame.new(2.5, 120, 0))
+	BroadPhase:Update("C", BoxC)
+
+	local UpdatedPairs : { { string } } = BroadPhase:GetPairs()
+	print(`After moving C inward: {BroadPhase:GetPairCount()} pairs`)
+	for _, Pair in UpdatedPairs do
+		print(`  Pair: {Pair[1]} x {Pair[2]}`)
+	end
+
+	Debug.DrawBox(BoxC, COLLIDING_COLOR)
+end
+
+--============================================================================
+-- Generic Shape Result Example
+--============================================================================
+
+local function GenericShapeResultExample() : ()
+	print("\n=== Generic Shape Result Example ===\n")
+
+	local ShapeBox = Collision.Shape.Box(
+		CFrame.new(0, 130, 0),
+		Vector3.new(4, 4, 4)
+	)
+
+	local ShapeCylinder = Collision.Shape.Cylinder(
+		CFrame.new(2.2, 130, 0) * CFrame.Angles(0, 0, math.rad(25)),
+		5,
+		1.25
+	)
+
+	local Hit : boolean = Collision.TestShapeAgainstShape(ShapeBox, ShapeCylinder)
+	local Result = Collision.TestShapeAgainstShapeResult(ShapeBox, ShapeCylinder)
+
+	print(`Generic shape boolean test: {Hit}`)
+	print(`Generic shape result hit: {Result.Hit}`)
+	if Result.Hit then
+		print(`  Depth: {Result.Depth}`)
+		print(`  Normal: {Result.Normal}`)
+	end
+
+	Debug.DrawBox(ShapeBox, if Result.Hit then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+	Debug.DrawCylinder(ShapeCylinder, if Result.Hit then COLLIDING_COLOR else NOT_COLLIDING_COLOR)
+
+	if Result.Hit and Result.ContactA and Result.ContactB then
+		Debug.DrawCollisionResult(Result.ContactA, Result.ContactB, Result.Normal)
+	end
+end
+
+--============================================================================
 -- Run All Examples with Debug Visualization
 --============================================================================
 
@@ -719,6 +795,8 @@ local function RunAllWithDebug() : ()
 	RaycastExample()
 	PenetrationDepthExample()
 	BoundingVolumeHierarchyExample()
+	SweepAndPruneExample()
+	GenericShapeResultExample()
 
 	print("\n=== Debug Visualization Complete ===")
 	print("Call Debug.Clear() to remove visualizations")
@@ -743,5 +821,7 @@ return {
 	PenetrationDepth = PenetrationDepthExample,
 	BoundingVolumeHierarchy = BoundingVolumeHierarchyExample,
 	BoundingVolumeHierarchyVersusSpatialHashGrid = BoundingVolumeHierarchyVersusSpatialHashGridComparison,
+	SweepAndPrune = SweepAndPruneExample,
+	GenericShapeResult = GenericShapeResultExample,
 	RunAllWithDebug = RunAllWithDebug,
 }
