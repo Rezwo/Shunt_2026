@@ -850,6 +850,365 @@ function BoundingVolumeHierarchy.Refit<DataType>(
 	end
 end
 
+local function SwapLeafData(NodesArray : { Node }, IndexA : number, IndexB : number)
+	local NA : Node = NodesArray[IndexA]
+	local NB : Node = NodesArray[IndexB]
+	NA.BoundingBoxMinimum, NB.BoundingBoxMinimum = NB.BoundingBoxMinimum, NA.BoundingBoxMinimum
+	NA.BoundingBoxMaximum, NB.BoundingBoxMaximum = NB.BoundingBoxMaximum, NA.BoundingBoxMaximum
+	NA.StartIndex, NB.StartIndex = NB.StartIndex, NA.StartIndex
+	NA.PrimitiveCount, NB.PrimitiveCount = NB.PrimitiveCount, NA.PrimitiveCount
+end
+
+function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
+	Hierarchy : BoundingVolumeHierarchy<DataType>,
+	MaxRotationsPerFrame : number?
+) : ()
+	BoundingVolumeHierarchy.Refit(Hierarchy)
+
+	local Budget : number = MaxRotationsPerFrame or 64
+	local Nodes : { Node } = Hierarchy.Nodes
+	local NodeCount : number = Hierarchy.NodeCount
+
+	if NodeCount < 3 then
+		return
+	end
+
+	local SubtreeCount : { number } = table_create(NodeCount) :: { number }
+
+	for Index : number = NodeCount, 1, -1 do
+		local N : Node = Nodes[Index]
+		if N.PrimitiveCount > 0 then
+			SubtreeCount[Index] = N.PrimitiveCount
+		else
+			SubtreeCount[Index] = SubtreeCount[Index + 1] + SubtreeCount[Index + N.RightChildOffset]
+		end
+	end
+
+	local RotationsApplied : number = 0
+
+	for NI : number = NodeCount, 1, -1 do
+		if RotationsApplied >= Budget then
+			break
+		end
+
+		local N : Node = Nodes[NI]
+		if N.PrimitiveCount > 0 then
+			continue
+		end
+
+		local LI : number = NI + 1
+		local RI : number = NI + N.RightChildOffset
+		local L : Node = Nodes[LI]
+		local R : Node = Nodes[RI]
+
+		local PSA : number = CalculateSurfaceArea(N.BoundingBoxMinimum, N.BoundingBoxMaximum)
+		if PSA < EPSILON then
+			continue
+		end
+
+		local InvPSA : number = 1.0 / PSA
+		local LSA : number = CalculateSurfaceArea(L.BoundingBoxMinimum, L.BoundingBoxMaximum)
+		local RSA : number = CalculateSurfaceArea(R.BoundingBoxMinimum, R.BoundingBoxMaximum)
+		local LC : number = SubtreeCount[LI]
+		local RC : number = SubtreeCount[RI]
+
+		local BestCost : number = TRAVERSAL_COST + (LSA * InvPSA) * LC + (RSA * InvPSA) * RC
+		local BestRotation : number = 0
+
+		local LIsInternal : boolean = L.PrimitiveCount == 0
+		local RIsInternal : boolean = R.PrimitiveCount == 0
+
+		local LLI : number = 0
+		local LRI : number = 0
+		local RLI : number = 0
+		local RRI : number = 0
+
+		if LIsInternal then
+			LLI = LI + 1
+			LRI = LI + L.RightChildOffset
+		end
+		if RIsInternal then
+			RLI = RI + 1
+			RRI = RI + R.RightChildOffset
+		end
+
+		-- Candidate 1: Swap L <-> RL (both must be leaves, R must be internal)
+		if RIsInternal and L.PrimitiveCount > 0 and Nodes[RLI].PrimitiveCount > 0 then
+			local RL : Node = Nodes[RLI]
+			local RR : Node = Nodes[RRI]
+			local RNewMin : vector, RNewMax : vector = UnionBoundingBoxes(
+				L.BoundingBoxMinimum, L.BoundingBoxMaximum,
+				RR.BoundingBoxMinimum, RR.BoundingBoxMaximum
+			)
+			local NNewMin : vector, NNewMax : vector = UnionBoundingBoxes(
+				RL.BoundingBoxMinimum, RL.BoundingBoxMaximum,
+				RNewMin, RNewMax
+			)
+			local NNewSA : number = CalculateSurfaceArea(NNewMin, NNewMax)
+			if NNewSA > EPSILON then
+				local RLSA : number = CalculateSurfaceArea(RL.BoundingBoxMinimum, RL.BoundingBoxMaximum)
+				local RNewSA : number = CalculateSurfaceArea(RNewMin, RNewMax)
+				local NewRC : number = LC + SubtreeCount[RRI]
+				local Cost : number = TRAVERSAL_COST + (RLSA / NNewSA) * RL.PrimitiveCount + (RNewSA / NNewSA) * NewRC
+				if Cost < BestCost then
+					BestCost = Cost
+					BestRotation = 1
+				end
+			end
+		end
+
+		-- Candidate 2: Swap L <-> RR (both must be leaves, R must be internal)
+		if RIsInternal and L.PrimitiveCount > 0 and Nodes[RRI].PrimitiveCount > 0 then
+			local RL : Node = Nodes[RLI]
+			local RR : Node = Nodes[RRI]
+			local RNewMin : vector, RNewMax : vector = UnionBoundingBoxes(
+				RL.BoundingBoxMinimum, RL.BoundingBoxMaximum,
+				L.BoundingBoxMinimum, L.BoundingBoxMaximum
+			)
+			local NNewMin : vector, NNewMax : vector = UnionBoundingBoxes(
+				RR.BoundingBoxMinimum, RR.BoundingBoxMaximum,
+				RNewMin, RNewMax
+			)
+			local NNewSA : number = CalculateSurfaceArea(NNewMin, NNewMax)
+			if NNewSA > EPSILON then
+				local RRSA : number = CalculateSurfaceArea(RR.BoundingBoxMinimum, RR.BoundingBoxMaximum)
+				local RNewSA : number = CalculateSurfaceArea(RNewMin, RNewMax)
+				local NewRC : number = SubtreeCount[RLI] + LC
+				local Cost : number = TRAVERSAL_COST + (RRSA / NNewSA) * RR.PrimitiveCount + (RNewSA / NNewSA) * NewRC
+				if Cost < BestCost then
+					BestCost = Cost
+					BestRotation = 2
+				end
+			end
+		end
+
+		-- Candidate 3: Swap R <-> LL (both must be leaves, L must be internal)
+		if LIsInternal and R.PrimitiveCount > 0 and Nodes[LLI].PrimitiveCount > 0 then
+			local LL : Node = Nodes[LLI]
+			local LR : Node = Nodes[LRI]
+			local LNewMin : vector, LNewMax : vector = UnionBoundingBoxes(
+				R.BoundingBoxMinimum, R.BoundingBoxMaximum,
+				LR.BoundingBoxMinimum, LR.BoundingBoxMaximum
+			)
+			local NNewMin : vector, NNewMax : vector = UnionBoundingBoxes(
+				LNewMin, LNewMax,
+				LL.BoundingBoxMinimum, LL.BoundingBoxMaximum
+			)
+			local NNewSA : number = CalculateSurfaceArea(NNewMin, NNewMax)
+			if NNewSA > EPSILON then
+				local LLSA : number = CalculateSurfaceArea(LL.BoundingBoxMinimum, LL.BoundingBoxMaximum)
+				local LNewSA : number = CalculateSurfaceArea(LNewMin, LNewMax)
+				local NewLC : number = RC + SubtreeCount[LRI]
+				local Cost : number = TRAVERSAL_COST + (LNewSA / NNewSA) * NewLC + (LLSA / NNewSA) * LL.PrimitiveCount
+				if Cost < BestCost then
+					BestCost = Cost
+					BestRotation = 3
+				end
+			end
+		end
+
+		-- Candidate 4: Swap R <-> LR (both must be leaves, L must be internal)
+		if LIsInternal and R.PrimitiveCount > 0 and Nodes[LRI].PrimitiveCount > 0 then
+			local LL : Node = Nodes[LLI]
+			local LR : Node = Nodes[LRI]
+			local LNewMin : vector, LNewMax : vector = UnionBoundingBoxes(
+				LL.BoundingBoxMinimum, LL.BoundingBoxMaximum,
+				R.BoundingBoxMinimum, R.BoundingBoxMaximum
+			)
+			local NNewMin : vector, NNewMax : vector = UnionBoundingBoxes(
+				LNewMin, LNewMax,
+				LR.BoundingBoxMinimum, LR.BoundingBoxMaximum
+			)
+			local NNewSA : number = CalculateSurfaceArea(NNewMin, NNewMax)
+			if NNewSA > EPSILON then
+				local LRSA : number = CalculateSurfaceArea(LR.BoundingBoxMinimum, LR.BoundingBoxMaximum)
+				local LNewSA : number = CalculateSurfaceArea(LNewMin, LNewMax)
+				local NewLC : number = SubtreeCount[LLI] + RC
+				local Cost : number = TRAVERSAL_COST + (LNewSA / NNewSA) * NewLC + (LRSA / NNewSA) * LR.PrimitiveCount
+				if Cost < BestCost then
+					BestCost = Cost
+					BestRotation = 4
+				end
+			end
+		end
+
+		-- Candidate 5: Swap L <-> R (both must be leaves; symmetric so cost is identical, included for completeness)
+		if L.PrimitiveCount > 0 and R.PrimitiveCount > 0 then
+			local Cost : number = TRAVERSAL_COST + (RSA * InvPSA) * RC + (LSA * InvPSA) * LC
+			if Cost < BestCost then
+				BestCost = Cost
+				BestRotation = 5
+			end
+		end
+
+		-- Candidate 6: Swap LL <-> RL (both must be leaves, both L and R must be internal)
+		if LIsInternal and RIsInternal and Nodes[LLI].PrimitiveCount > 0 and Nodes[RLI].PrimitiveCount > 0 then
+			local LL : Node = Nodes[LLI]
+			local LR : Node = Nodes[LRI]
+			local RL : Node = Nodes[RLI]
+			local RR : Node = Nodes[RRI]
+			local LNewMin : vector, LNewMax : vector = UnionBoundingBoxes(
+				RL.BoundingBoxMinimum, RL.BoundingBoxMaximum,
+				LR.BoundingBoxMinimum, LR.BoundingBoxMaximum
+			)
+			local RNewMin : vector, RNewMax : vector = UnionBoundingBoxes(
+				LL.BoundingBoxMinimum, LL.BoundingBoxMaximum,
+				RR.BoundingBoxMinimum, RR.BoundingBoxMaximum
+			)
+			local NNewMin : vector, NNewMax : vector = UnionBoundingBoxes(LNewMin, LNewMax, RNewMin, RNewMax)
+			local NNewSA : number = CalculateSurfaceArea(NNewMin, NNewMax)
+			if NNewSA > EPSILON then
+				local LNewSA : number = CalculateSurfaceArea(LNewMin, LNewMax)
+				local RNewSA : number = CalculateSurfaceArea(RNewMin, RNewMax)
+				local NewLC : number = RL.PrimitiveCount + SubtreeCount[LRI]
+				local NewRC : number = LL.PrimitiveCount + SubtreeCount[RRI]
+				local Cost : number = TRAVERSAL_COST + (LNewSA / NNewSA) * NewLC + (RNewSA / NNewSA) * NewRC
+				if Cost < BestCost then
+					BestCost = Cost
+					BestRotation = 6
+				end
+			end
+		end
+
+		-- Candidate 7: Swap LR <-> RR (both must be leaves, both L and R must be internal)
+		if LIsInternal and RIsInternal and Nodes[LRI].PrimitiveCount > 0 and Nodes[RRI].PrimitiveCount > 0 then
+			local LL : Node = Nodes[LLI]
+			local LR : Node = Nodes[LRI]
+			local RL : Node = Nodes[RLI]
+			local RR : Node = Nodes[RRI]
+			local LNewMin : vector, LNewMax : vector = UnionBoundingBoxes(
+				LL.BoundingBoxMinimum, LL.BoundingBoxMaximum,
+				RR.BoundingBoxMinimum, RR.BoundingBoxMaximum
+			)
+			local RNewMin : vector, RNewMax : vector = UnionBoundingBoxes(
+				RL.BoundingBoxMinimum, RL.BoundingBoxMaximum,
+				LR.BoundingBoxMinimum, LR.BoundingBoxMaximum
+			)
+			local NNewMin : vector, NNewMax : vector = UnionBoundingBoxes(LNewMin, LNewMax, RNewMin, RNewMax)
+			local NNewSA : number = CalculateSurfaceArea(NNewMin, NNewMax)
+			if NNewSA > EPSILON then
+				local LNewSA : number = CalculateSurfaceArea(LNewMin, LNewMax)
+				local RNewSA : number = CalculateSurfaceArea(RNewMin, RNewMax)
+				local NewLC : number = SubtreeCount[LLI] + RR.PrimitiveCount
+				local NewRC : number = SubtreeCount[RLI] + LR.PrimitiveCount
+				local Cost : number = TRAVERSAL_COST + (LNewSA / NNewSA) * NewLC + (RNewSA / NNewSA) * NewRC
+				if Cost < BestCost then
+					BestCost = Cost
+					BestRotation = 7
+				end
+			end
+		end
+
+		-- Apply the best rotation
+		if BestRotation == 1 then
+			SwapLeafData(Nodes, LI, RLI)
+			R.BoundingBoxMinimum, R.BoundingBoxMaximum = UnionBoundingBoxes(
+				Nodes[RLI].BoundingBoxMinimum, Nodes[RLI].BoundingBoxMaximum,
+				Nodes[RRI].BoundingBoxMinimum, Nodes[RRI].BoundingBoxMaximum
+			)
+			N.BoundingBoxMinimum, N.BoundingBoxMaximum = UnionBoundingBoxes(
+				Nodes[LI].BoundingBoxMinimum, Nodes[LI].BoundingBoxMaximum,
+				R.BoundingBoxMinimum, R.BoundingBoxMaximum
+			)
+			SubtreeCount[LI] = Nodes[LI].PrimitiveCount
+			SubtreeCount[RLI] = Nodes[RLI].PrimitiveCount
+			SubtreeCount[RI] = SubtreeCount[RLI] + SubtreeCount[RRI]
+			RotationsApplied += 1
+
+		elseif BestRotation == 2 then
+			SwapLeafData(Nodes, LI, RRI)
+			R.BoundingBoxMinimum, R.BoundingBoxMaximum = UnionBoundingBoxes(
+				Nodes[RLI].BoundingBoxMinimum, Nodes[RLI].BoundingBoxMaximum,
+				Nodes[RRI].BoundingBoxMinimum, Nodes[RRI].BoundingBoxMaximum
+			)
+			N.BoundingBoxMinimum, N.BoundingBoxMaximum = UnionBoundingBoxes(
+				Nodes[LI].BoundingBoxMinimum, Nodes[LI].BoundingBoxMaximum,
+				R.BoundingBoxMinimum, R.BoundingBoxMaximum
+			)
+			SubtreeCount[LI] = Nodes[LI].PrimitiveCount
+			SubtreeCount[RRI] = Nodes[RRI].PrimitiveCount
+			SubtreeCount[RI] = SubtreeCount[RLI] + SubtreeCount[RRI]
+			RotationsApplied += 1
+
+		elseif BestRotation == 3 then
+			SwapLeafData(Nodes, RI, LLI)
+			L.BoundingBoxMinimum, L.BoundingBoxMaximum = UnionBoundingBoxes(
+				Nodes[LLI].BoundingBoxMinimum, Nodes[LLI].BoundingBoxMaximum,
+				Nodes[LRI].BoundingBoxMinimum, Nodes[LRI].BoundingBoxMaximum
+			)
+			N.BoundingBoxMinimum, N.BoundingBoxMaximum = UnionBoundingBoxes(
+				L.BoundingBoxMinimum, L.BoundingBoxMaximum,
+				Nodes[RI].BoundingBoxMinimum, Nodes[RI].BoundingBoxMaximum
+			)
+			SubtreeCount[RI] = Nodes[RI].PrimitiveCount
+			SubtreeCount[LLI] = Nodes[LLI].PrimitiveCount
+			SubtreeCount[LI] = SubtreeCount[LLI] + SubtreeCount[LRI]
+			RotationsApplied += 1
+
+		elseif BestRotation == 4 then
+			SwapLeafData(Nodes, RI, LRI)
+			L.BoundingBoxMinimum, L.BoundingBoxMaximum = UnionBoundingBoxes(
+				Nodes[LLI].BoundingBoxMinimum, Nodes[LLI].BoundingBoxMaximum,
+				Nodes[LRI].BoundingBoxMinimum, Nodes[LRI].BoundingBoxMaximum
+			)
+			N.BoundingBoxMinimum, N.BoundingBoxMaximum = UnionBoundingBoxes(
+				L.BoundingBoxMinimum, L.BoundingBoxMaximum,
+				Nodes[RI].BoundingBoxMinimum, Nodes[RI].BoundingBoxMaximum
+			)
+			SubtreeCount[RI] = Nodes[RI].PrimitiveCount
+			SubtreeCount[LRI] = Nodes[LRI].PrimitiveCount
+			SubtreeCount[LI] = SubtreeCount[LLI] + SubtreeCount[LRI]
+			RotationsApplied += 1
+
+		elseif BestRotation == 5 then
+			SwapLeafData(Nodes, LI, RI)
+			SubtreeCount[LI] = Nodes[LI].PrimitiveCount
+			SubtreeCount[RI] = Nodes[RI].PrimitiveCount
+			RotationsApplied += 1
+
+		elseif BestRotation == 6 then
+			SwapLeafData(Nodes, LLI, RLI)
+			L.BoundingBoxMinimum, L.BoundingBoxMaximum = UnionBoundingBoxes(
+				Nodes[LLI].BoundingBoxMinimum, Nodes[LLI].BoundingBoxMaximum,
+				Nodes[LRI].BoundingBoxMinimum, Nodes[LRI].BoundingBoxMaximum
+			)
+			R.BoundingBoxMinimum, R.BoundingBoxMaximum = UnionBoundingBoxes(
+				Nodes[RLI].BoundingBoxMinimum, Nodes[RLI].BoundingBoxMaximum,
+				Nodes[RRI].BoundingBoxMinimum, Nodes[RRI].BoundingBoxMaximum
+			)
+			N.BoundingBoxMinimum, N.BoundingBoxMaximum = UnionBoundingBoxes(
+				L.BoundingBoxMinimum, L.BoundingBoxMaximum,
+				R.BoundingBoxMinimum, R.BoundingBoxMaximum
+			)
+			SubtreeCount[LLI] = Nodes[LLI].PrimitiveCount
+			SubtreeCount[RLI] = Nodes[RLI].PrimitiveCount
+			SubtreeCount[LI] = SubtreeCount[LLI] + SubtreeCount[LRI]
+			SubtreeCount[RI] = SubtreeCount[RLI] + SubtreeCount[RRI]
+			RotationsApplied += 1
+
+		elseif BestRotation == 7 then
+			SwapLeafData(Nodes, LRI, RRI)
+			L.BoundingBoxMinimum, L.BoundingBoxMaximum = UnionBoundingBoxes(
+				Nodes[LLI].BoundingBoxMinimum, Nodes[LLI].BoundingBoxMaximum,
+				Nodes[LRI].BoundingBoxMinimum, Nodes[LRI].BoundingBoxMaximum
+			)
+			R.BoundingBoxMinimum, R.BoundingBoxMaximum = UnionBoundingBoxes(
+				Nodes[RLI].BoundingBoxMinimum, Nodes[RLI].BoundingBoxMaximum,
+				Nodes[RRI].BoundingBoxMinimum, Nodes[RRI].BoundingBoxMaximum
+			)
+			N.BoundingBoxMinimum, N.BoundingBoxMaximum = UnionBoundingBoxes(
+				L.BoundingBoxMinimum, L.BoundingBoxMaximum,
+				R.BoundingBoxMinimum, R.BoundingBoxMaximum
+			)
+			SubtreeCount[LRI] = Nodes[LRI].PrimitiveCount
+			SubtreeCount[RRI] = Nodes[RRI].PrimitiveCount
+			SubtreeCount[LI] = SubtreeCount[LLI] + SubtreeCount[LRI]
+			SubtreeCount[RI] = SubtreeCount[RLI] + SubtreeCount[RRI]
+			RotationsApplied += 1
+		end
+	end
+end
+
 function BoundingVolumeHierarchy.GetStatistics<DataType>(
 	Hierarchy : BoundingVolumeHierarchy<DataType>
 ) : BoundingVolumeHierarchyStatistics

@@ -14,6 +14,7 @@ local ShapeModule = require(script.Shape)
 local TypeGuards = require(script.TypeGuards)
 local CollisionResult = require(script.CollisionResult)
 local PriorityQueue = require(script.PriorityQueue)
+local SweepAndPrune = require(script.SweepAndPrune)
 local Debug = require(script.Debug)
 
 local sqrt : (number) -> number = math.sqrt
@@ -79,6 +80,7 @@ export type SphereShape = ShapeModule.SphereShape
 export type CollisionResult = CollisionResult.CollisionResult
 export type ShapeRaycastResult = CollisionResult.ShapeRaycastResult
 export type PriorityQueue<T> = PriorityQueue.PriorityQueue<T>
+export type SweepAndPrune<DataType> = SweepAndPrune.SweepAndPrune<DataType>
 
 local Collision = {}
 
@@ -94,6 +96,7 @@ Collision.Shape = ShapeModule
 Collision.TypeGuards = TypeGuards
 Collision.CollisionResult = CollisionResult
 Collision.PriorityQueue = PriorityQueue
+Collision.SweepAndPrune = SweepAndPrune
 Collision.Debug = Debug
 
 function Collision.TestBoxAgainstBox(BoxA : Box, BoxB : Box) : boolean
