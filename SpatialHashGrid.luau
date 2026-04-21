@@ -10,16 +10,19 @@ local table_insert : <T>(t: { T }, v: T) -> () = table.insert
 local table_remove : <T>(t: { T }, pos: number) -> T = table.remove :: any
 local table_clear : <T>(t: { T }) -> () = table.clear
 
-type CellKey = string
-
 type CellEntry<DataType> = {
 	Box : Box.Box,
 	Data : DataType,
 }
 
+type Cell<DataType> = { CellEntry<DataType> }
+type CellLayer<DataType> = { [number] : Cell<DataType> }
+type CellColumn<DataType> = { [number] : CellLayer<DataType> }
+type CellMap<DataType> = { [number] : CellColumn<DataType> }
+
 export type SpatialHashGridData<DataType> = {
 	CellSize : number,
-	Cells : { [CellKey] : { CellEntry<DataType> } },
+	Cells : CellMap<DataType>,
 	CellCount : number,
 	SeenScratch : { [any] : boolean },
 	VisitedScratch : { any },
@@ -28,6 +31,7 @@ export type SpatialHashGridData<DataType> = {
 export type SpatialHashGrid<DataType> = SpatialHashGridData<DataType> & {
 	Insert : (self : SpatialHashGrid<DataType>, SourceBox : Box.Box, Data : DataType) -> (),
 	Remove : (self : SpatialHashGrid<DataType>, SourceBox : Box.Box, Data : DataType) -> boolean,
+	QueryBroad : (self : SpatialHashGrid<DataType>, QueryBox : Box.Box) -> { DataType },
 	Query : (self : SpatialHashGrid<DataType>, QueryBox : Box.Box) -> { DataType },
 	QueryExact : (self : SpatialHashGrid<DataType>, QueryBox : Box.Box) -> { DataType },
 	Clear : (self : SpatialHashGrid<DataType>) -> (),
@@ -39,6 +43,7 @@ type SpatialHashGridImplementation = {
 	New : <DataType>(CellSize : number) -> SpatialHashGrid<DataType>,
 	Insert : <DataType>(self : SpatialHashGrid<DataType>, SourceBox : Box.Box, Data : DataType) -> (),
 	Remove : <DataType>(self : SpatialHashGrid<DataType>, SourceBox : Box.Box, Data : DataType) -> boolean,
+	QueryBroad : <DataType>(self : SpatialHashGrid<DataType>, QueryBox : Box.Box) -> { DataType },
 	Query : <DataType>(self : SpatialHashGrid<DataType>, QueryBox : Box.Box) -> { DataType },
 	QueryExact : <DataType>(self : SpatialHashGrid<DataType>, QueryBox : Box.Box) -> { DataType },
 	Clear : <DataType>(self : SpatialHashGrid<DataType>) -> (),
@@ -47,10 +52,6 @@ type SpatialHashGridImplementation = {
 
 local SpatialHashGrid : SpatialHashGridImplementation = {} :: SpatialHashGridImplementation
 SpatialHashGrid.__index = SpatialHashGrid
-
-local function GenerateCellKey(CellX : number, CellY : number, CellZ : number) : CellKey
-	return `{CellX},{CellY},{CellZ}`
-end
 
 local function ClearScratch<DataType>(self : SpatialHashGrid<DataType>, VisitedCount : number)
 	local Seen = self.SeenScratch
@@ -77,6 +78,7 @@ function SpatialHashGrid:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
 	local CellSize : number = self.CellSize
 	local Minimum : Vector3 = SourceBox.AABBMin
 	local Maximum : Vector3 = SourceBox.AABBMax
+	local Cells : CellMap<DataType> = self.Cells
 
 	local MinX : number = Minimum.X // CellSize
 	local MinY : number = Minimum.Y // CellSize
@@ -88,13 +90,23 @@ function SpatialHashGrid:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
 	local Entry : CellEntry<DataType> = { Box = SourceBox, Data = Data }
 
 	for CellX : number = MinX, MaxX do
-		for CellY : number = MinY, MaxY do
-			for CellZ : number = MinZ, MaxZ do
-				local Key : CellKey = GenerateCellKey(CellX, CellY, CellZ)
-				local Cell : { CellEntry<DataType> }? = self.Cells[Key]
+		local Column : CellColumn<DataType>? = Cells[CellX]
+		if Column == nil then
+			Column = {}
+			Cells[CellX] = Column
+		end
 
+		for CellY : number = MinY, MaxY do
+			local Layer : CellLayer<DataType>? = Column[CellY]
+			if Layer == nil then
+				Layer = {}
+				Column[CellY] = Layer
+			end
+
+			for CellZ : number = MinZ, MaxZ do
+				local Cell : Cell<DataType>? = Layer[CellZ]
 				if Cell == nil then
-					self.Cells[Key] = { Entry }
+					Layer[CellZ] = { Entry }
 					self.CellCount += 1
 				else
 					table_insert(Cell, Entry)
@@ -108,6 +120,7 @@ function SpatialHashGrid:Remove<DataType>(SourceBox : Box.Box, Data : DataType) 
 	local CellSize : number = self.CellSize
 	local Minimum : Vector3 = SourceBox.AABBMin
 	local Maximum : Vector3 = SourceBox.AABBMax
+	local Cells : CellMap<DataType> = self.Cells
 
 	local MinX : number = Minimum.X // CellSize
 	local MinY : number = Minimum.Y // CellSize
@@ -119,10 +132,19 @@ function SpatialHashGrid:Remove<DataType>(SourceBox : Box.Box, Data : DataType) 
 	local Removed : boolean = false
 
 	for CellX : number = MinX, MaxX do
+		local Column : CellColumn<DataType>? = Cells[CellX]
+		if Column == nil then
+			continue
+		end
+
 		for CellY : number = MinY, MaxY do
+			local Layer : CellLayer<DataType>? = Column[CellY]
+			if Layer == nil then
+				continue
+			end
+
 			for CellZ : number = MinZ, MaxZ do
-				local Key : CellKey = GenerateCellKey(CellX, CellY, CellZ)
-				local Cell : { CellEntry<DataType> }? = self.Cells[Key]
+				local Cell : Cell<DataType>? = Layer[CellZ]
 
 				if Cell ~= nil then
 					for Index : number = #Cell, 1, -1 do
@@ -133,21 +155,30 @@ function SpatialHashGrid:Remove<DataType>(SourceBox : Box.Box, Data : DataType) 
 					end
 
 					if #Cell == 0 then
-						self.Cells[Key] = nil
+						Layer[CellZ] = nil
 						self.CellCount -= 1
 					end
 				end
 			end
+
+			if next(Layer) == nil then
+				Column[CellY] = nil
+			end
+		end
+
+		if next(Column) == nil then
+			Cells[CellX] = nil
 		end
 	end
 
 	return Removed
 end
 
-function SpatialHashGrid:Query<DataType>(QueryBox : Box.Box) : { DataType }
+function SpatialHashGrid:QueryBroad<DataType>(QueryBox : Box.Box) : { DataType }
 	local CellSize : number = self.CellSize
 	local Minimum : Vector3 = QueryBox.AABBMin
 	local Maximum : Vector3 = QueryBox.AABBMax
+	local Cells : CellMap<DataType> = self.Cells
 
 	local MinCX : number = Minimum.X // CellSize
 	local MinCY : number = Minimum.Y // CellSize
@@ -162,9 +193,19 @@ function SpatialHashGrid:Query<DataType>(QueryBox : Box.Box) : { DataType }
 	local VisitedCount : number = 0
 
 	for CellX : number = MinCX, MaxCX do
+		local Column : CellColumn<DataType>? = Cells[CellX]
+		if Column == nil then
+			continue
+		end
+
 		for CellY : number = MinCY, MaxCY do
+			local Layer : CellLayer<DataType>? = Column[CellY]
+			if Layer == nil then
+				continue
+			end
+
 			for CellZ : number = MinCZ, MaxCZ do
-				local Cell : { CellEntry<DataType> }? = self.Cells[GenerateCellKey(CellX, CellY, CellZ)]
+				local Cell : Cell<DataType>? = Layer[CellZ]
 
 				if Cell ~= nil then
 					for Index : number = 1, #Cell do
@@ -185,11 +226,79 @@ function SpatialHashGrid:Query<DataType>(QueryBox : Box.Box) : { DataType }
 	return Results
 end
 
+function SpatialHashGrid:Query<DataType>(QueryBox : Box.Box) : { DataType }
+	local CellSize : number = self.CellSize
+	local Minimum : Vector3 = QueryBox.AABBMin
+	local Maximum : Vector3 = QueryBox.AABBMax
+	local Cells : CellMap<DataType> = self.Cells
+
+	local MinCX : number = Minimum.X // CellSize
+	local MinCY : number = Minimum.Y // CellSize
+	local MinCZ : number = Minimum.Z // CellSize
+	local MaxCX : number = Maximum.X // CellSize
+	local MaxCY : number = Maximum.Y // CellSize
+	local MaxCZ : number = Maximum.Z // CellSize
+
+	local Results : { DataType } = table_create(32) :: { DataType }
+	local Seen = self.SeenScratch
+	local Visited = self.VisitedScratch
+	local VisitedCount : number = 0
+
+	local QueryMinX : number = Minimum.X
+	local QueryMinY : number = Minimum.Y
+	local QueryMinZ : number = Minimum.Z
+	local QueryMaxX : number = Maximum.X
+	local QueryMaxY : number = Maximum.Y
+	local QueryMaxZ : number = Maximum.Z
+
+	for CellX : number = MinCX, MaxCX do
+		local Column : CellColumn<DataType>? = Cells[CellX]
+		if Column == nil then
+			continue
+		end
+
+		for CellY : number = MinCY, MaxCY do
+			local Layer : CellLayer<DataType>? = Column[CellY]
+			if Layer == nil then
+				continue
+			end
+
+			for CellZ : number = MinCZ, MaxCZ do
+				local Cell : Cell<DataType>? = Layer[CellZ]
+				if Cell ~= nil then
+					for Index : number = 1, #Cell do
+						local Entry : CellEntry<DataType> = Cell[Index]
+						if not Seen[Entry.Data] then
+							Seen[Entry.Data] = true
+							VisitedCount += 1
+							Visited[VisitedCount] = Entry.Data
+
+							local OtherBox : Box.Box = Entry.Box
+							local OtherMin : Vector3 = OtherBox.AABBMin
+							local OtherMax : Vector3 = OtherBox.AABBMax
+							if QueryMaxX >= OtherMin.X and QueryMinX <= OtherMax.X
+								and QueryMaxY >= OtherMin.Y and QueryMinY <= OtherMax.Y
+								and QueryMaxZ >= OtherMin.Z and QueryMinZ <= OtherMax.Z
+							then
+								Results[#Results + 1] = Entry.Data
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	ClearScratch(self, VisitedCount)
+	return Results
+end
+
 @native
 function SpatialHashGrid:QueryExact<DataType>(QueryBox : Box.Box) : { DataType }
 	local CellSize : number = self.CellSize
 	local Minimum : Vector3 = QueryBox.AABBMin
 	local Maximum : Vector3 = QueryBox.AABBMax
+	local Cells : CellMap<DataType> = self.Cells
 
 	local MinCX : number = Minimum.X // CellSize
 	local MinCY : number = Minimum.Y // CellSize
@@ -217,9 +326,19 @@ function SpatialHashGrid:QueryExact<DataType>(QueryBox : Box.Box) : { DataType }
 	local QueryZAxis : vector = QueryBox.ZAxis
 
 	for CellX : number = MinCX, MaxCX do
+		local Column : CellColumn<DataType>? = Cells[CellX]
+		if Column == nil then
+			continue
+		end
+
 		for CellY : number = MinCY, MaxCY do
+			local Layer : CellLayer<DataType>? = Column[CellY]
+			if Layer == nil then
+				continue
+			end
+
 			for CellZ : number = MinCZ, MaxCZ do
-				local Cell : { CellEntry<DataType> }? = self.Cells[GenerateCellKey(CellX, CellY, CellZ)]
+				local Cell : Cell<DataType>? = Layer[CellZ]
 
 				if Cell ~= nil then
 					for Index : number = 1, #Cell do

@@ -731,52 +731,49 @@ function Debug.DrawSpatialHashGrid<DataType>(
 	Container.Parent = GetContainer()
 
 	local CellCount : number = 0
-	for CellKey, CellEntries in Cells do
-		local Parts : { string } = string.split(CellKey, ",")
-		if #Parts ~= 3 then continue end
+	for CellX, Column in Cells do
+		for CellY, Layer in Column do
+			for CellZ, CellEntries in Layer do
+				local MinX : number = CellX * CellSize
+				local MinY : number = CellY * CellSize
+				local MinZ : number = CellZ * CellSize
 
-		local CellX : number = tonumber(Parts[1]) or 0
-		local CellY : number = tonumber(Parts[2]) or 0
-		local CellZ : number = tonumber(Parts[3]) or 0
+				local Center : Vector3 = Vector3_new(
+					MinX + CellSize * 0.5,
+					MinY + CellSize * 0.5,
+					MinZ + CellSize * 0.5
+				)
 
-		local MinX : number = CellX * CellSize
-		local MinY : number = CellY * CellSize
-		local MinZ : number = CellZ * CellSize
+				local EntryCount : number = #CellEntries
+				local Intensity : number = math.min(EntryCount / 10, 1)
+				local CellColor : Color3 = Color3.fromRGB(
+					math.floor(50 + 205 * Intensity),
+					math.floor(255 * (1 - Intensity)),
+					50
+				)
 
-		local Center : Vector3 = Vector3_new(
-			MinX + CellSize * 0.5,
-			MinY + CellSize * 0.5,
-			MinZ + CellSize * 0.5
-		)
+				local Part : Part = Instance.new("Part")
+				Part.Anchored = true
+				Part.CanCollide = false
+				Part.CanQuery = false
+				Part.CanTouch = false
+				Part.Transparency = 1
+				Part.Size = Vector3_new(1, 1, 1)
+				Part.Position = Center
+				Part.Parent = Container
 
-		local EntryCount : number = #CellEntries
-		local Intensity : number = math.min(EntryCount / 10, 1)
-		local CellColor : Color3 = Color3.fromRGB(
-			math.floor(50 + 205 * Intensity),
-			math.floor(255 * (1 - Intensity)),
-			50
-		)
+				local Adornment : BoxHandleAdornment = Instance.new("BoxHandleAdornment")
+				Adornment.Size = Vector3_new(CellSize, CellSize, CellSize)
+				Adornment.Color3 = CellColor
+				Adornment.Transparency = 0.85
+				Adornment.AlwaysOnTop = false
+				Adornment.ZIndex = 1
+				Adornment.Adornee = Part
+				Adornment.Parent = Part
 
-		local Part : Part = Instance.new("Part")
-		Part.Anchored = true
-		Part.CanCollide = false
-		Part.CanQuery = false
-		Part.CanTouch = false
-		Part.Transparency = 1
-		Part.Size = Vector3_new(1, 1, 1)
-		Part.Position = Center
-		Part.Parent = Container
-
-		local Adornment : BoxHandleAdornment = Instance.new("BoxHandleAdornment")
-		Adornment.Size = Vector3_new(CellSize, CellSize, CellSize)
-		Adornment.Color3 = CellColor
-		Adornment.Transparency = 0.85
-		Adornment.AlwaysOnTop = false
-		Adornment.ZIndex = 1
-		Adornment.Adornee = Part
-		Adornment.Parent = Part
-
-		CellCount += 1
+				CellCount += 1
+			end
+		end
 	end
 
 	table_insert(Debug.Adornees, Container)

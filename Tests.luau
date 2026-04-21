@@ -127,6 +127,23 @@ local function SpatialHashGridRegression()
 	Assert(Grid:Remove(BoxB, "B"), "remove should report success for present data")
 	local AfterRemove = Grid:QueryExact(BoxA)
 	Assert(#AfterRemove == 1 and AfterRemove[1] == "A", "exact query should shrink after removal")
+
+	-- QueryBroad returns cell-candidates; Query applies a cheap AABB filter on top.
+	local CoarseGrid = Collision.SpatialHashGrid.New(10)
+	local CoarseA = Collision.Box.New(CFrame.new(1, 0, 0), Vector3.new(2, 2, 2))
+	local CoarseB = Collision.Box.New(CFrame.new(9, 0, 0), Vector3.new(2, 2, 2))
+	CoarseGrid:Insert(CoarseA, "A")
+	CoarseGrid:Insert(CoarseB, "B")
+
+	local CoarseBroad = CoarseGrid:QueryBroad(CoarseA)
+	local CoarseBroadSet : { [string] : boolean } = {}
+	for Index : number = 1, #CoarseBroad do
+		CoarseBroadSet[CoarseBroad[Index]] = true
+	end
+	Assert(CoarseBroadSet["A"] == true and CoarseBroadSet["B"] == true, "QueryBroad should include cell-sharing entries")
+
+	local CoarseFiltered = CoarseGrid:Query(CoarseA)
+	Assert(#CoarseFiltered == 1 and CoarseFiltered[1] == "A", "Query should filter by AABB overlap")
 end
 
 local function BoundingVolumeHierarchyAgreement()
