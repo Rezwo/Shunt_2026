@@ -42,6 +42,12 @@ export type SpatialHashGrid<DataType> = SpatialHashGridData<DataType> & {
 type SpatialHashGridImplementation = {
 	__index : SpatialHashGridImplementation,
 	New : <DataType>(CellSize : number) -> SpatialHashGrid<DataType>,
+	Insert : <DataType>(self : SpatialHashGrid<DataType>, SourceBox : Box.Box, Data : DataType) -> (),
+	Remove : <DataType>(self : SpatialHashGrid<DataType>, SourceBox : Box.Box, Data : DataType) -> boolean,
+	Query : <DataType>(self : SpatialHashGrid<DataType>, QueryBox : Box.Box) -> { DataType },
+	QueryExact : <DataType>(self : SpatialHashGrid<DataType>, QueryBox : Box.Box) -> { DataType },
+	Clear : <DataType>(self : SpatialHashGrid<DataType>) -> (),
+	GetCellCount : <DataType>(self : SpatialHashGrid<DataType>) -> number,
 }
 
 local SpatialHashGrid : SpatialHashGridImplementation = {} :: SpatialHashGridImplementation
@@ -139,7 +145,7 @@ function SpatialHashGrid:Query<DataType>(QueryBox : Box.Box) : { DataType }
 	local MaxCY : number = Maximum.Y // CellSize
 	local MaxCZ : number = Maximum.Z // CellSize
 
-	local Results : { DataType } = table_create(32)
+	local Results : { DataType } = table_create(32) :: { DataType }
 	local Seen = SeenBuffer
 
 	for CellX : number = MinCX, MaxCX do
@@ -180,7 +186,7 @@ function SpatialHashGrid:QueryExact<DataType>(QueryBox : Box.Box) : { DataType }
 	local MaxCY : number = Maximum.Y // CellSize
 	local MaxCZ : number = Maximum.Z // CellSize
 
-	local Results : { DataType } = table_create(32)
+	local Results : { DataType } = table_create(32) :: { DataType }
 	local Visited = VisitedBuffer
 	local VisitedCount : number = 0
 	local Seen = SeenBuffer

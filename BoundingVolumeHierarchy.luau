@@ -19,8 +19,8 @@ local vector_min : (vector, vector) -> vector = vector.min
 local vector_max : (vector, vector) -> vector = vector.max
 local vector_create : (number, number, number) -> vector = vector.create
 
-local ExactQueryStack : { number } = table_create(64)
-local ExactQueryResults : { any } = table_create(64)
+local ExactQueryStack : { number } = table_create(64) :: { number }
+local ExactQueryResults : { any } = table_create(64) :: { any }
 
 export type AxisAlignedBoundingBox = {
 	Minimum : vector,
@@ -81,12 +81,12 @@ type BuildStackEntry = {
 
 local SeparatingAxisTheorem = require(script.Parent.SeparatingAxisTheorem)
 
-local BuildStack : { BuildStackEntry } = table_create(128)
-local BinCounts : { number } = table_create(BIN_COUNT)
-local BinBoundingBoxMinimum : { vector } = table_create(BIN_COUNT)
-local BinBoundingBoxMaximum : { vector } = table_create(BIN_COUNT)
-local TraversalStack : { number } = table_create(64)
-local RaycastAllTraversalStack : { number } = table_create(64)
+local BuildStack : { BuildStackEntry } = table_create(128) :: { BuildStackEntry }
+local BinCounts : { number } = table_create(BIN_COUNT) :: { number }
+local BinBoundingBoxMinimum : { vector } = table_create(BIN_COUNT) :: { vector }
+local BinBoundingBoxMaximum : { vector } = table_create(BIN_COUNT) :: { vector }
+local TraversalStack : { number } = table_create(64) :: { number }
+local RaycastAllTraversalStack : { number } = table_create(64) :: { number }
 
 local function CalculateSurfaceArea(Minimum : vector, Maximum : vector) : number
 	local Extent : vector = Maximum - Minimum
@@ -144,7 +144,7 @@ function BoundingVolumeHierarchy.QueryExactBoxBox<DataType>(
 	QPos : Vector3,
 	QBR : number
 ) : { DataType }
-	local Results : { DataType } = table_create(32)
+	local Results : { DataType } = table_create(32) :: { DataType }
 	local ResultCount : number = 0
 
 	if Hierarchy.NodeCount == 0 then
@@ -427,7 +427,7 @@ function BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox<DataType>(
 	QueryMinimum : vector,
 	QueryMaximum : vector
 ) : { DataType }
-	local Results : { DataType } = table_create(32)
+	local Results : { DataType } = table_create(32) :: { DataType }
 
 	if Hierarchy.NodeCount == 0 then
 		return Results
@@ -478,7 +478,7 @@ function BoundingVolumeHierarchy.QuerySphere<DataType>(
 	Center : vector,
 	Radius : number
 ) : { DataType }
-	local Results : { DataType } = table_create(32)
+	local Results : { DataType } = table_create(32) :: { DataType }
 
 	if Hierarchy.NodeCount == 0 then
 		return Results
@@ -537,7 +537,7 @@ function BoundingVolumeHierarchy.QueryPoint<DataType>(
 	Hierarchy : BoundingVolumeHierarchy<DataType>,
 	Point : vector
 ) : { DataType }
-	local Results : { DataType } = table_create(8)
+	local Results : { DataType } = table_create(8) :: { DataType }
 
 	if Hierarchy.NodeCount == 0 then
 		return Results
@@ -682,7 +682,7 @@ function BoundingVolumeHierarchy.RaycastAll<DataType>(
 	Direction : vector,
 	MaximumDistance : number?
 ) : { RaycastHit<DataType> }
-	local Results : { RaycastHit<DataType> } = table_create(32)
+	local Results : { RaycastHit<DataType> } = table_create(32) :: { RaycastHit<DataType> }
 
 	if Hierarchy.NodeCount == 0 then
 		return Results

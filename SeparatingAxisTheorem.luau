@@ -36,7 +36,7 @@ local function ToVector3(Value : vector) : Vector3
 end
 
 local function ToNativeVertices(VerticesList : Vertices) : { vector }
-	local NativeVertices : { vector } = table_create(#VerticesList)
+	local NativeVertices : { vector } = table_create(#VerticesList) :: { vector }
 
 	for Index, Vertex in VerticesList do
 		NativeVertices[Index] = ToNativeVector(Vertex)
@@ -46,7 +46,7 @@ local function ToNativeVertices(VerticesList : Vertices) : { vector }
 end
 
 local function ToNativeAxisNormals(AxesList : Axes) : { vector }
-	local NativeAxes : { vector } = table_create(#AxesList)
+	local NativeAxes : { vector } = table_create(#AxesList) :: { vector }
 
 	for Index, AxisData in AxesList do
 		NativeAxes[Index] = ToNativeVector(AxisData.Normal)
