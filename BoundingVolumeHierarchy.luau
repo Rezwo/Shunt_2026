@@ -13,6 +13,7 @@ local huge : number = math.huge
 
 local table_create = table.create
 local table_insert : <T>(t: {T}, v: T) -> () = table.insert
+local table_sort : <T>(t: {T}, comp: (T, T) -> boolean) -> () = table.sort :: any
 
 local vector_dot : (vector, vector) -> number = vector.dot
 local vector_min : (vector, vector) -> vector = vector.min
@@ -786,9 +787,11 @@ function BoundingVolumeHierarchy.RaycastAll<DataType>(
 		end
 	end
 
-	table.sort(Results, function(A : RaycastHit<DataType>, B : RaycastHit<DataType>) : boolean
-		return A.Distance < B.Distance
-	end)
+	if #Results > 1 then
+		table_sort(Results, function(A : RaycastHit<DataType>, B : RaycastHit<DataType>) : boolean
+			return A.Distance < B.Distance
+		end)
+	end
 
 	return Results
 end

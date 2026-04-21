@@ -241,9 +241,32 @@ function GeometryUtilities.ClosestPointsSegmentToCylinder(
 		local BestOnSeg : Vector3 = ClosestOnSeg
 		local BestOnCyl : Vector3 = CapCenter
 
-		local SegmentEndpoints : { Vector3 } = { SegmentA, SegmentB, ClosestOnSeg }
-		for Index = 1, 3 do
-			local SegPoint : Vector3 = SegmentEndpoints[Index]
+		do
+			local SegPoint : Vector3 = SegmentA
+			local OnDisk : Vector3 = GeometryUtilities.ClosestPointOnDiskToPoint(CapCenter, CapNormal, CylinderRadius, SegPoint)
+			local Diff : vector = ToNativeVector(SegPoint - OnDisk)
+			local DistSq : number = dot(Diff, Diff)
+			if DistSq < BestDistSq then
+				BestDistSq = DistSq
+				BestOnSeg = SegPoint
+				BestOnCyl = OnDisk
+			end
+		end
+
+		do
+			local SegPoint : Vector3 = SegmentB
+			local OnDisk : Vector3 = GeometryUtilities.ClosestPointOnDiskToPoint(CapCenter, CapNormal, CylinderRadius, SegPoint)
+			local Diff : vector = ToNativeVector(SegPoint - OnDisk)
+			local DistSq : number = dot(Diff, Diff)
+			if DistSq < BestDistSq then
+				BestDistSq = DistSq
+				BestOnSeg = SegPoint
+				BestOnCyl = OnDisk
+			end
+		end
+
+		do
+			local SegPoint : Vector3 = ClosestOnSeg
 			local OnDisk : Vector3 = GeometryUtilities.ClosestPointOnDiskToPoint(CapCenter, CapNormal, CylinderRadius, SegPoint)
 			local Diff : vector = ToNativeVector(SegPoint - OnDisk)
 			local DistSq : number = dot(Diff, Diff)

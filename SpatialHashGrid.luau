@@ -15,6 +15,9 @@ type CellEntry<DataType> = {
 	Data : DataType,
 }
 
+local vector_dot : (vector, vector) -> number = vector.dot
+local TestBoxBoxFast = SeparatingAxisTheorem.TestBoxBoxFast
+
 type Cell<DataType> = { CellEntry<DataType> }
 type CellLayer<DataType> = { [number] : Cell<DataType> }
 type CellColumn<DataType> = { [number] : CellLayer<DataType> }
@@ -174,6 +177,7 @@ function SpatialHashGrid:Remove<DataType>(SourceBox : Box.Box, Data : DataType) 
 	return Removed
 end
 
+@native
 function SpatialHashGrid:QueryBroad<DataType>(QueryBox : Box.Box) : { DataType }
 	local CellSize : number = self.CellSize
 	local Minimum : Vector3 = QueryBox.AABBMin
@@ -226,6 +230,7 @@ function SpatialHashGrid:QueryBroad<DataType>(QueryBox : Box.Box) : { DataType }
 	return Results
 end
 
+@native
 function SpatialHashGrid:Query<DataType>(QueryBox : Box.Box) : { DataType }
 	local CellSize : number = self.CellSize
 	local Minimum : Vector3 = QueryBox.AABBMin
@@ -352,7 +357,7 @@ function SpatialHashGrid:QueryExact<DataType>(QueryBox : Box.Box) : { DataType }
 							local Offset : vector = QueryPosition - OtherBox.PositionVec
 							local CombinedRadius : number = QueryBoundingRadius + OtherBox.BoundingRadius
 
-							if vector.dot(Offset, Offset) <= CombinedRadius * CombinedRadius then
+							if vector_dot(Offset, Offset) <= CombinedRadius * CombinedRadius then
 								local OtherMin : Vector3 = OtherBox.AABBMin
 								local OtherMax : Vector3 = OtherBox.AABBMax
 
@@ -361,7 +366,7 @@ function SpatialHashGrid:QueryExact<DataType>(QueryBox : Box.Box) : { DataType }
 									and QueryMaxZ >= OtherMin.Z and QueryMinZ <= OtherMax.Z
 								then
 									local OtherHalf : Vector3 = OtherBox.HalfSize
-									if SeparatingAxisTheorem.TestBoxBoxFast(
+									if TestBoxBoxFast(
 										OtherBox.XAxis, OtherBox.YAxis, OtherBox.ZAxis,
 										OtherHalf.X, OtherHalf.Y, OtherHalf.Z,
 										QueryXAxis, QueryYAxis, QueryZAxis,
