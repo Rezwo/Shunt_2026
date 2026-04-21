@@ -312,11 +312,29 @@ local function BuildSceneStructures(
 	return Scene, Stats
 end
 
-local function GenerateRayQueries(Config : ResolvedBenchmarkConfig, Rng : Random) : { RayQuery }
+local function IsPointInsideScenePart(Scene : SceneData, Point : Vector3) : boolean
+	return #Collision.QueryBoundingVolumeHierarchyWithPoint(Scene.PartHierarchy, Point) > 0
+end
+
+local function GenerateRayQueries(
+	Config : ResolvedBenchmarkConfig,
+	Rng : Random,
+	Scene : SceneData
+) : { RayQuery }
 	local Queries : { RayQuery } = table_create(Config.NumQueries) :: { RayQuery }
 
 	for Index : number = 1, Config.NumQueries do
 		local Origin : Vector3 = RandomPosition(Rng, Config.WorldHalf)
+		local Attempts : number = 0
+		while IsPointInsideScenePart(Scene, Origin) and Attempts < 32 do
+			Origin = RandomPosition(Rng, Config.WorldHalf)
+			Attempts += 1
+		end
+
+		if IsPointInsideScenePart(Scene, Origin) then
+			Origin = Vector3_new(0, Config.WorldHalf * 1.5, 0)
+		end
+
 		local Direction : Vector3 = NormalizeDirectionOrFallback(
 			Vector3_new(
 				Rng:NextNumber(-0.5, 0.5),
@@ -638,7 +656,7 @@ local function BenchmarkRaycast(
 	return BuildComparisonRound(
 		"Raycast first-hit (axis scene)",
 		true,
-		"Axis-aligned parts make the stored AABBs and actual block geometry line up closely.",
+		"Origins are generated outside parts, and axis-aligned blocks make stored AABBs line up with actual geometry.",
 		RobloxTiming,
 		ShuntTiming
 	)
@@ -1240,7 +1258,7 @@ local function RunInternal(ConfigOverride : BenchmarkConfig?) : RobloxBenchmarkR
 	PrintBuildStats(AxisBuild)
 	PrintBuildStats(RotatedBuild)
 
-	local RayQueries : { RayQuery } = GenerateRayQueries(Config, Random.new(Config.Seed + 2))
+	local RayQueries : { RayQuery } = GenerateRayQueries(Config, Random.new(Config.Seed + 2), AxisScene)
 	local AxisBoxQueries : { BoxQuery } = GenerateAxisAlignedBoxQueries(Config, Random.new(Config.Seed + 3))
 	local ExactBoxQueries : { BoxQuery } = GenerateRotatedBoxQueries(Config, Random.new(Config.Seed + 4))
 	local SphereQueries : { SphereQuery } = GenerateSphereQueries(Config, Random.new(Config.Seed + 5))
