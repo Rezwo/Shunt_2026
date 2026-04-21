@@ -236,7 +236,14 @@ function BoundingVolumeHierarchy.Build<DataType>(
 	local LeafCount : number = 0
 
 	local StackPointer : number = 1
-	BuildStack[1] = { ParentIndex = -1, StartIndex = 1, EndIndex = PrimitiveCount + 1 }
+	local InitEntry : BuildStackEntry = BuildStack[1]
+	if InitEntry then
+		InitEntry.ParentIndex = -1
+		InitEntry.StartIndex = 1
+		InitEntry.EndIndex = PrimitiveCount + 1
+	else
+		BuildStack[1] = { ParentIndex = -1, StartIndex = 1, EndIndex = PrimitiveCount + 1 }
+	end
 
 	while StackPointer > 0 do
 		local Entry : BuildStackEntry = BuildStack[StackPointer]
@@ -402,16 +409,30 @@ function BoundingVolumeHierarchy.Build<DataType>(
 			end
 		end
 
-		if MiddleIndex == StartIndex or MiddleIndex == EndIndex - 1 then
+		if MiddleIndex <= StartIndex or MiddleIndex >= EndIndex then
 			MiddleIndex = StartIndex + floor(PrimitivesInNode / 2)
 		end
 
 		CurrentNode.PrimitiveCount = 0
 
 		StackPointer += 1
-		BuildStack[StackPointer] = { ParentIndex = CurrentNodeIndex, StartIndex = MiddleIndex, EndIndex = EndIndex }
+		local RightEntry : BuildStackEntry = BuildStack[StackPointer]
+		if RightEntry then
+			RightEntry.ParentIndex = CurrentNodeIndex
+			RightEntry.StartIndex = MiddleIndex
+			RightEntry.EndIndex = EndIndex
+		else
+			BuildStack[StackPointer] = { ParentIndex = CurrentNodeIndex, StartIndex = MiddleIndex, EndIndex = EndIndex }
+		end
 		StackPointer += 1
-		BuildStack[StackPointer] = { ParentIndex = CurrentNodeIndex, StartIndex = StartIndex, EndIndex = MiddleIndex }
+		local LeftEntry : BuildStackEntry = BuildStack[StackPointer]
+		if LeftEntry then
+			LeftEntry.ParentIndex = CurrentNodeIndex
+			LeftEntry.StartIndex = StartIndex
+			LeftEntry.EndIndex = MiddleIndex
+		else
+			BuildStack[StackPointer] = { ParentIndex = CurrentNodeIndex, StartIndex = StartIndex, EndIndex = MiddleIndex }
+		end
 	end
 
 	return {
@@ -653,13 +674,17 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 			local LeftNode : Node = Nodes[LeftChildIndex]
 			local RightNode : Node = Nodes[RightChildIndex]
 
-			local LeftCenter : vector = (LeftNode.BoundingBoxMinimum + LeftNode.BoundingBoxMaximum) * 0.5
-			local RightCenter : vector = (RightNode.BoundingBoxMinimum + RightNode.BoundingBoxMaximum) * 0.5
+			local LT1 : vector = (LeftNode.BoundingBoxMinimum - Origin) * InverseDirection
+			local LT2 : vector = (LeftNode.BoundingBoxMaximum - Origin) * InverseDirection
+			local LTNear : vector = vector_min(LT1, LT2)
+			local LeftTEnter : number = max(LTNear.x, LTNear.y, LTNear.z, 0)
 
-			local LeftDistance : number = vector_dot(LeftCenter - Origin, Direction)
-			local RightDistance : number = vector_dot(RightCenter - Origin, Direction)
+			local RT1 : vector = (RightNode.BoundingBoxMinimum - Origin) * InverseDirection
+			local RT2 : vector = (RightNode.BoundingBoxMaximum - Origin) * InverseDirection
+			local RTNear : vector = vector_min(RT1, RT2)
+			local RightTEnter : number = max(RTNear.x, RTNear.y, RTNear.z, 0)
 
-			if LeftDistance < RightDistance then
+			if LeftTEnter < RightTEnter then
 				StackPointer += 1
 				TraversalStack[StackPointer] = RightChildIndex
 				StackPointer += 1
