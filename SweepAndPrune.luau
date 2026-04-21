@@ -8,9 +8,14 @@ local floor : (number) -> number = math.floor
 local sqrt : (number) -> number = math.sqrt
 
 local table_create = table.create
+local table_sort : <T>(t: { T }, comp: (T, T) -> boolean) -> () = table.sort :: any
 local table_insert : <T>(t: { T }, v: T) -> () = table.insert
 local table_remove : <T>(t: { T }, pos: number) -> T = table.remove :: any
 local table_clear : <T>(t: { T }) -> () = table.clear
+
+local bit32_band : (number, number) -> number = bit32.band
+local bit32_bor : (number, number) -> number = bit32.bor
+local bit32_bnot : (number) -> number = bit32.bnot
 
 type Endpoint = {
 	Value : number,
@@ -31,11 +36,11 @@ export type SweepAndPruneData<DataType> = {
 	Axes : { { Endpoint } },
 	Records : { [any] : Record<DataType> },
 	ActivePairs : { [number] : boolean },
+	PairMasks : { [number] : number },
 	NextId : number,
 	FreeIds : { number },
 	IdToRecord : { [number] : Record<DataType> },
 	PairCount : number,
-	ActiveIds : { [number] : boolean },
 	BatchDepth : number,
 	Dirty : boolean,
 }
@@ -68,6 +73,11 @@ type SweepAndPruneImplementation = {
 
 local SweepAndPrune : SweepAndPruneImplementation = {} :: SweepAndPruneImplementation
 SweepAndPrune.__index = SweepAndPrune
+
+local AXIS_MASK_X : number = 1
+local AXIS_MASK_Y : number = 2
+local AXIS_MASK_Z : number = 4
+local FULL_OVERLAP_MASK : number = AXIS_MASK_X + AXIS_MASK_Y + AXIS_MASK_Z
 
 local function CantorPair(A : number, B : number) : number
 	return (A + B) * (A + B + 1) / 2 + B
@@ -117,12 +127,120 @@ local function RefreshAxisPositions(Endpoints : { Endpoint })
 	end
 end
 
-local function AdjustEndpointPosition(Endpoints : { Endpoint }, Current : Endpoint)
+local function GetAxisMask(Axis : number) : number
+	if Axis == 1 then
+		return AXIS_MASK_X
+	elseif Axis == 2 then
+		return AXIS_MASK_Y
+	end
+
+	return AXIS_MASK_Z
+end
+
+local function CheckAxisOverlap<RecordType>(RecordA : Record<RecordType>, RecordB : Record<RecordType>, Axis : number) : boolean
+	return RecordA.MinEndpoints[Axis].Value <= RecordB.MaxEndpoints[Axis].Value
+		and RecordB.MinEndpoints[Axis].Value <= RecordA.MaxEndpoints[Axis].Value
+end
+
+local function ComputePairMask<RecordType>(RecordA : Record<RecordType>, RecordB : Record<RecordType>) : number
+	local Mask : number = 0
+	if CheckAxisOverlap(RecordA, RecordB, 1) then
+		Mask += AXIS_MASK_X
+	end
+	if CheckAxisOverlap(RecordA, RecordB, 2) then
+		Mask += AXIS_MASK_Y
+	end
+	if CheckAxisOverlap(RecordA, RecordB, 3) then
+		Mask += AXIS_MASK_Z
+	end
+	return Mask
+end
+
+local function SetPairAxisOverlap<DataType>(
+	self : SweepAndPrune<DataType>,
+	IdA : number,
+	IdB : number,
+	Axis : number,
+	IsOverlapping : boolean
+)
+	if IdA == IdB then
+		return
+	end
+
+	local PairKey : number = GeneratePairKey(IdA, IdB)
+	local AxisMask : number = GetAxisMask(Axis)
+	local OldMask : number = self.PairMasks[PairKey] or 0
+	local NewMask : number
+
+	if IsOverlapping then
+		NewMask = bit32_bor(OldMask, AxisMask)
+	else
+		NewMask = bit32_band(OldMask, bit32_bnot(AxisMask))
+	end
+
+	if NewMask == OldMask then
+		return
+	end
+
+	local WasActive : boolean = OldMask == FULL_OVERLAP_MASK
+	local IsActive : boolean = NewMask == FULL_OVERLAP_MASK
+
+	if NewMask == 0 then
+		self.PairMasks[PairKey] = nil
+	else
+		self.PairMasks[PairKey] = NewMask
+	end
+
+	if WasActive and not IsActive then
+		self.ActivePairs[PairKey] = nil
+		self.PairCount -= 1
+	elseif IsActive and not WasActive then
+		self.ActivePairs[PairKey] = true
+		self.PairCount += 1
+	end
+end
+
+local function HandleAxisCrossing<DataType>(
+	self : SweepAndPrune<DataType>,
+	Axis : number,
+	Current : Endpoint,
+	Other : Endpoint,
+	MovingLeft : boolean
+)
+	if Current.ObjectId == Other.ObjectId then
+		return
+	end
+
+	if MovingLeft then
+		if Current.IsMin and not Other.IsMin then
+			SetPairAxisOverlap(self, Current.ObjectId, Other.ObjectId, Axis, true)
+		elseif not Current.IsMin and Other.IsMin then
+			SetPairAxisOverlap(self, Current.ObjectId, Other.ObjectId, Axis, false)
+		end
+	else
+		if Current.IsMin and not Other.IsMin then
+			SetPairAxisOverlap(self, Current.ObjectId, Other.ObjectId, Axis, false)
+		elseif not Current.IsMin and Other.IsMin then
+			SetPairAxisOverlap(self, Current.ObjectId, Other.ObjectId, Axis, true)
+		end
+	end
+end
+
+local function AdjustEndpointPosition<DataType>(
+	self : SweepAndPrune<DataType>,
+	Axis : number,
+	Endpoints : { Endpoint },
+	Current : Endpoint,
+	TrackPairs : boolean
+)
 	local Position : number = Current.AxisPosition
 
 	-- Move left while Current should be earlier.
 	while Position > 1 and EndpointLessThan(Current, Endpoints[Position - 1]) do
 		local Other : Endpoint = Endpoints[Position - 1]
+		if TrackPairs then
+			HandleAxisCrossing(self, Axis, Current, Other, true)
+		end
 		Endpoints[Position] = Other
 		Endpoints[Position - 1] = Current
 		Other.AxisPosition = Position
@@ -133,6 +251,9 @@ local function AdjustEndpointPosition(Endpoints : { Endpoint }, Current : Endpoi
 	-- Move right while Current should be later.
 	while Position < #Endpoints and EndpointLessThan(Endpoints[Position + 1], Current) do
 		local Other : Endpoint = Endpoints[Position + 1]
+		if TrackPairs then
+			HandleAxisCrossing(self, Axis, Current, Other, false)
+		end
 		Endpoints[Position] = Other
 		Endpoints[Position + 1] = Current
 		Other.AxisPosition = Position
@@ -141,47 +262,36 @@ local function AdjustEndpointPosition(Endpoints : { Endpoint }, Current : Endpoi
 	end
 end
 
-local function CheckAxisOverlap<RecordType>(RecordA : Record<RecordType>, RecordB : Record<RecordType>, Axis : number) : boolean
-	return RecordA.MinEndpoints[Axis].Value <= RecordB.MaxEndpoints[Axis].Value
-		and RecordB.MinEndpoints[Axis].Value <= RecordA.MaxEndpoints[Axis].Value
-end
-
-local function RebuildPairs<DataType>(self : SweepAndPrune<DataType>)
+local function RebuildPairState<DataType>(self : SweepAndPrune<DataType>)
 	table_clear(self.ActivePairs)
-	table_clear(self.ActiveIds)
+	table_clear(self.PairMasks)
+	self.PairCount = 0
 
-	local PairCount : number = 0
-	local SortedAxis : { Endpoint } = self.Axes[1]
-
-	for Index : number = 1, #SortedAxis do
-		local Endpoint : Endpoint = SortedAxis[Index]
-		if Endpoint.IsMin then
-			local RecordA : Record<DataType> = self.IdToRecord[Endpoint.ObjectId]
-
-			for OtherId : number in self.ActiveIds do
-				local RecordB : Record<DataType>? = self.IdToRecord[OtherId]
-				if RecordB ~= nil
-					and CheckAxisOverlap(RecordA, RecordB, 2)
-					and CheckAxisOverlap(RecordA, RecordB, 3)
-				then
-					local PairKey : number = GeneratePairKey(RecordA.Id, RecordB.Id)
-					if self.ActivePairs[PairKey] == nil then
-						self.ActivePairs[PairKey] = true
-						PairCount += 1
-					end
-				end
-			end
-
-			self.ActiveIds[Endpoint.ObjectId] = true
-		else
-			self.ActiveIds[Endpoint.ObjectId] = nil
-		end
+	local RecordsArray : { Record<DataType> } = table_create(32) :: { Record<DataType> }
+	local RecordCount : number = 0
+	for _, RecordData : Record<DataType> in self.Records do
+		RecordCount += 1
+		RecordsArray[RecordCount] = RecordData
 	end
 
-	self.PairCount = PairCount
+	for Left : number = 1, RecordCount do
+		local RecordA : Record<DataType> = RecordsArray[Left]
+		for Right : number = Left + 1, RecordCount do
+			local RecordB : Record<DataType> = RecordsArray[Right]
+			local Mask : number = ComputePairMask(RecordA, RecordB)
+			if Mask ~= 0 then
+				local PairKey : number = GeneratePairKey(RecordA.Id, RecordB.Id)
+				self.PairMasks[PairKey] = Mask
+				if Mask == FULL_OVERLAP_MASK then
+					self.ActivePairs[PairKey] = true
+					self.PairCount += 1
+				end
+			end
+		end
+	end
 end
 
-local function MarkDirtyAndMaybeRebuild<DataType>(self : SweepAndPrune<DataType>)
+local function MarkDirty<DataType>(self : SweepAndPrune<DataType>)
 	self.Dirty = true
 end
 
@@ -190,11 +300,11 @@ function SweepAndPrune.New<DataType>() : SweepAndPrune<DataType>
 	self.Axes = { {}, {}, {} }
 	self.Records = {}
 	self.ActivePairs = {}
+	self.PairMasks = {}
 	self.NextId = 1
 	self.FreeIds = table_create(64) :: { number }
 	self.IdToRecord = {}
 	self.PairCount = 0
-	self.ActiveIds = {}
 	self.BatchDepth = 0
 	self.Dirty = false
 	return self
@@ -211,13 +321,13 @@ function SweepAndPrune:EndBatch<DataType>()
 
 	if NewDepth == 0 and self.Dirty then
 		self.Dirty = false
-		RebuildPairs(self)
+		RebuildPairState(self)
 	end
 end
 
 function SweepAndPrune:Rebuild<DataType>()
 	self.Dirty = false
-	RebuildPairs(self)
+	RebuildPairState(self)
 end
 
 function SweepAndPrune:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
@@ -250,6 +360,11 @@ function SweepAndPrune:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
 		MaxEndpoints = MaxEndpoints,
 	}
 
+	self.Records[Data] = NewRecord
+	self.IdToRecord[Id] = NewRecord
+
+	local TrackPairs : boolean = self.BatchDepth == 0 and not self.Dirty
+
 	for Axis : number = 1, 3 do
 		local MinValue : number, MaxValue : number = GetAxisMinMax(SourceBox, Axis)
 
@@ -273,17 +388,16 @@ function SweepAndPrune:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
 		local Endpoints : { Endpoint } = self.Axes[Axis]
 		table_insert(Endpoints, MinEndpoint)
 		MinEndpoint.AxisPosition = #Endpoints
-		AdjustEndpointPosition(Endpoints, MinEndpoint)
+		AdjustEndpointPosition(self, Axis, Endpoints, MinEndpoint, TrackPairs)
 
 		table_insert(Endpoints, MaxEndpoint)
 		MaxEndpoint.AxisPosition = #Endpoints
-		AdjustEndpointPosition(Endpoints, MaxEndpoint)
+		AdjustEndpointPosition(self, Axis, Endpoints, MaxEndpoint, TrackPairs)
 	end
 
-	self.Records[Data] = NewRecord
-	self.IdToRecord[Id] = NewRecord
-
-	MarkDirtyAndMaybeRebuild(self)
+	if self.BatchDepth > 0 then
+		MarkDirty(self)
+	end
 end
 
 function SweepAndPrune:Remove<DataType>(Data : DataType)
@@ -308,11 +422,37 @@ function SweepAndPrune:Remove<DataType>(Data : DataType)
 		RefreshAxisPositions(Endpoints)
 	end
 
+	if self.BatchDepth == 0 and not self.Dirty then
+		local PairKeysToRemove : { number } = table_create(8) :: { number }
+		local RemoveCount : number = 0
+		for PairKey : number in self.PairMasks do
+			local IdA : number, IdB : number = DecodePairKey(PairKey)
+			if IdA == TargetRecord.Id or IdB == TargetRecord.Id then
+				RemoveCount += 1
+				PairKeysToRemove[RemoveCount] = PairKey
+			end
+		end
+
+		for Index : number = 1, RemoveCount do
+			local PairKey : number = PairKeysToRemove[Index]
+			local Mask : number? = self.PairMasks[PairKey]
+			if Mask ~= nil then
+				self.PairMasks[PairKey] = nil
+				if Mask == FULL_OVERLAP_MASK then
+					self.ActivePairs[PairKey] = nil
+					self.PairCount -= 1
+				else
+					self.ActivePairs[PairKey] = nil
+				end
+			end
+		end
+	else
+		MarkDirty(self)
+	end
+
 	self.Records[Data] = nil
 	self.IdToRecord[TargetRecord.Id] = nil
 	self.FreeIds[#self.FreeIds + 1] = TargetRecord.Id
-
-	MarkDirtyAndMaybeRebuild(self)
 end
 
 function SweepAndPrune:Update<DataType>(Data : DataType, NewBox : Box.Box)
@@ -322,6 +462,7 @@ function SweepAndPrune:Update<DataType>(Data : DataType, NewBox : Box.Box)
 	end
 
 	TargetRecord.Box = NewBox
+	local TrackPairs : boolean = self.BatchDepth == 0 and not self.Dirty
 
 	for Axis : number = 1, 3 do
 		local MinValue : number, MaxValue : number = GetAxisMinMax(NewBox, Axis)
@@ -329,24 +470,40 @@ function SweepAndPrune:Update<DataType>(Data : DataType, NewBox : Box.Box)
 		TargetRecord.MaxEndpoints[Axis].Value = MaxValue
 
 		local Endpoints : { Endpoint } = self.Axes[Axis]
-		AdjustEndpointPosition(Endpoints, TargetRecord.MinEndpoints[Axis])
-		AdjustEndpointPosition(Endpoints, TargetRecord.MaxEndpoints[Axis])
+		AdjustEndpointPosition(self, Axis, Endpoints, TargetRecord.MinEndpoints[Axis], TrackPairs)
+		AdjustEndpointPosition(self, Axis, Endpoints, TargetRecord.MaxEndpoints[Axis], TrackPairs)
 	end
 
-	MarkDirtyAndMaybeRebuild(self)
+	if self.BatchDepth > 0 then
+		MarkDirty(self)
+	end
 end
 
 function SweepAndPrune:GetPairs<DataType>() : { { DataType } }
 	if self.Dirty and self.BatchDepth == 0 then
 		self.Dirty = false
-		RebuildPairs(self)
+		RebuildPairState(self)
 	end
 
+	-- During a batch, pair state is intentionally deferred until EndBatch/Rebuild.
+	-- Outside batch mode, results are returned in stable pair-key order.
 	local Results : { { DataType } } = table_create(self.PairCount) :: { { DataType } }
+	local PairKeys : { number } = table_create(self.PairCount) :: { number }
+	local PairKeyCount : number = 0
+	for PairKey : number in self.ActivePairs do
+		PairKeyCount += 1
+		PairKeys[PairKeyCount] = PairKey
+	end
+	if PairKeyCount > 1 then
+		table_sort(PairKeys, function(A : number, B : number) : boolean
+			return A < B
+		end)
+	end
+
 	local ResultCount : number = 0
 
-	-- Note: output order is not deterministic (hash-map iteration order). Sort externally if needed.
-	for PairKey : number in self.ActivePairs do
+	for Index : number = 1, PairKeyCount do
+		local PairKey : number = PairKeys[Index]
 		local IdA : number, IdB : number = DecodePairKey(PairKey)
 		local RecordA : Record<DataType>? = self.IdToRecord[IdA]
 		local RecordB : Record<DataType>? = self.IdToRecord[IdB]
@@ -364,8 +521,8 @@ function SweepAndPrune:Clear<DataType>()
 	self.Axes = { {}, {}, {} }
 	table_clear(self.Records)
 	table_clear(self.ActivePairs)
+	table_clear(self.PairMasks)
 	table_clear(self.IdToRecord)
-	table_clear(self.ActiveIds)
 	table_clear(self.FreeIds)
 	self.NextId = 1
 	self.PairCount = 0
@@ -376,7 +533,7 @@ end
 function SweepAndPrune:GetPairCount<DataType>() : number
 	if self.Dirty and self.BatchDepth == 0 then
 		self.Dirty = false
-		RebuildPairs(self)
+		RebuildPairState(self)
 	end
 
 	return self.PairCount

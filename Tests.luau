@@ -29,6 +29,20 @@ local function Assert(Condition : boolean, Message : string)
 	end
 end
 
+local function AssertOrthonormalFrame(CoordinateFrame : CFrame, Label : string)
+	local X : Vector3 = CoordinateFrame.XVector
+	local Y : Vector3 = CoordinateFrame.YVector
+	local Z : Vector3 = CoordinateFrame.ZVector
+
+	Assert(CoordinateFrame == CoordinateFrame, `{Label}: coordinate frame must not contain NaNs`)
+	Assert(math.abs(X:Dot(Y)) < 1e-4, `{Label}: X/Y axes must stay orthogonal`)
+	Assert(math.abs(X:Dot(Z)) < 1e-4, `{Label}: X/Z axes must stay orthogonal`)
+	Assert(math.abs(Y:Dot(Z)) < 1e-4, `{Label}: Y/Z axes must stay orthogonal`)
+	Assert(math.abs(X.Magnitude - 1) < 1e-4, `{Label}: X axis must stay unit length`)
+	Assert(math.abs(Y.Magnitude - 1) < 1e-4, `{Label}: Y axis must stay unit length`)
+	Assert(math.abs(Z.Magnitude - 1) < 1e-4, `{Label}: Z axis must stay unit length`)
+end
+
 local function AABBOverlap(BoxA : any, BoxB : any) : boolean
 	local AMin = BoxA.AABBMin
 	local AMax = BoxA.AABBMax
@@ -123,6 +137,35 @@ local function SweepAndPruneBatchRegression()
 	Assert(BroadPhase:GetPairCount() == 1, "rebuild should still be deferred until final EndBatch")
 	BroadPhase:EndBatch()
 	Assert(BroadPhase:GetPairCount() == 0, "after moving apart, final batch end should rebuild to zero pairs")
+end
+
+local function SweepAndPruneDeterministicOrderingRegression()
+	local BroadPhase = Collision.SweepAndPrune.New()
+
+	local BoxA = Collision.Box.New(CFrame.new(0, 0, 0), Vector3.new(6, 6, 6))
+	local BoxB = Collision.Box.New(CFrame.new(1, 0, 0), Vector3.new(6, 6, 6))
+	local BoxC = Collision.Box.New(CFrame.new(2, 0, 0), Vector3.new(6, 6, 6))
+
+	BroadPhase:Insert(BoxA, "A")
+	BroadPhase:Insert(BoxB, "B")
+	BroadPhase:Insert(BoxC, "C")
+
+	local FirstPairs = BroadPhase:GetPairs()
+	local SecondPairs = BroadPhase:GetPairs()
+
+	Assert(#FirstPairs == 3 and #SecondPairs == 3, "deterministic ordering regression expects three overlaps")
+
+	local Expected = { PairKey("A", "B"), PairKey("A", "C"), PairKey("B", "C") }
+	for Index : number = 1, #Expected do
+		Assert(
+			PairKey(FirstPairs[Index][1], FirstPairs[Index][2]) == Expected[Index],
+			`deterministic sweep ordering mismatch at {Index}`
+		)
+		Assert(
+			PairKey(SecondPairs[Index][1], SecondPairs[Index][2]) == Expected[Index],
+			`deterministic sweep ordering must be stable across repeated reads ({Index})`
+		)
+	end
 end
 
 local function SpatialHashGridRegression()
@@ -418,9 +461,20 @@ local function RaycastDegenerateDirectionRegression()
 	Assert(#All == 0, "zero-direction BVH raycast-all should return empty")
 end
 
+local function SegmentConstructorRegression()
+	local Capsule = Collision.Capsule.FromPoints(Vector3.new(-5, 0, 0), Vector3.new(5, 0, 0), 1)
+	local Cylinder = Collision.Cylinder.FromPoints(Vector3.new(-5, 0, 0), Vector3.new(5, 0, 0), 1)
+
+	Assert(math.abs(Capsule.Height - 10) < 1e-4, "capsule segment constructor should preserve height")
+	Assert(math.abs(Cylinder.Height - 10) < 1e-4, "cylinder segment constructor should preserve height")
+	AssertOrthonormalFrame(Capsule.CoordinateFrame, "capsule from points")
+	AssertOrthonormalFrame(Cylinder.CoordinateFrame, "cylinder from points")
+end
+
 local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "SweepAndPruneRegression", Run = SweepAndPruneRegression },
 	{ Name = "SweepAndPruneBatchRegression", Run = SweepAndPruneBatchRegression },
+	{ Name = "SweepAndPruneDeterministicOrderingRegression", Run = SweepAndPruneDeterministicOrderingRegression },
 	{ Name = "SpatialHashGridRegression", Run = SpatialHashGridRegression },
 	{ Name = "BoundingVolumeHierarchyAgreement", Run = BoundingVolumeHierarchyAgreement },
 	{ Name = "GenericShapeResultRegression", Run = GenericShapeResultRegression },
@@ -428,6 +482,7 @@ local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "ConvexSolverDegenerateManifoldRegression", Run = ConvexSolverDegenerateManifoldRegression },
 	{ Name = "ConvexSolverDistanceRegression", Run = ConvexSolverDistanceRegression },
 	{ Name = "RaycastDegenerateDirectionRegression", Run = RaycastDegenerateDirectionRegression },
+	{ Name = "SegmentConstructorRegression", Run = SegmentConstructorRegression },
 	{ Name = "RandomizedSweepBroadPhaseRegression", Run = RandomizedSweepBroadPhaseRegression },
 	{ Name = "RandomizedConvexParityRegression", Run = RandomizedConvexParityRegression },
 }

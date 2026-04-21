@@ -12,10 +12,12 @@ local Vector3_zAxis : Vector3 = Vector3.zAxis
 
 local sqrt : (number) -> number = math.sqrt
 local min : (...number) -> number = math.min
+local abs : (number) -> number = math.abs
 
 local vector_cross : (vector, vector) -> vector = vector.cross
 local vector_magnitude : (vector) -> number = vector.magnitude
 local vector_create : (number, number, number) -> vector = vector.create
+local vector_dot : (vector, vector) -> number = vector.dot
 
 local EPSILON : number = 1e-6
 
@@ -25,6 +27,54 @@ end
 
 local function ToVector3(Value : vector) : Vector3
 	return Vector3_new(Value.x, Value.y, Value.z)
+end
+
+local function BuildCoordinateFrameFromSegment(Center : Vector3, AxisVec : vector, Height : number) : (CFrame, Vector3)
+	if Height <= EPSILON then
+		return CFrame.new(Center), Vector3_yAxis
+	end
+
+	local UpVector : vector = AxisVec / Height
+	local RightVector : vector = vector_cross(UpVector, ToNativeVector(Vector3_xAxis))
+	local RightMagnitude : number = vector_magnitude(RightVector)
+
+	if RightMagnitude <= EPSILON then
+		RightVector = vector_cross(UpVector, ToNativeVector(Vector3_zAxis))
+		RightMagnitude = vector_magnitude(RightVector)
+	end
+
+	if RightMagnitude <= EPSILON then
+		return CFrame.new(Center), ToVector3(UpVector)
+	end
+
+	RightVector /= RightMagnitude
+
+	local ForwardVector : vector = vector_cross(RightVector, UpVector)
+	local ForwardMagnitude : number = vector_magnitude(ForwardVector)
+	if ForwardMagnitude <= EPSILON then
+		return CFrame.new(Center), ToVector3(UpVector)
+	end
+
+	ForwardVector /= ForwardMagnitude
+
+	if abs(vector_dot(RightVector, UpVector)) > 1e-4
+		or abs(vector_dot(RightVector, ForwardVector)) > 1e-4
+		or abs(vector_dot(UpVector, ForwardVector)) > 1e-4
+	then
+		return CFrame.new(Center), ToVector3(UpVector)
+	end
+
+	local CoordinateFrame : CFrame = CFrame.fromMatrix(
+		Center,
+		ToVector3(RightVector),
+		ToVector3(UpVector),
+		-ToVector3(ForwardVector)
+	)
+	if CoordinateFrame ~= CoordinateFrame then
+		return CFrame.new(Center), ToVector3(UpVector)
+	end
+
+	return CoordinateFrame, ToVector3(UpVector)
 end
 
 -- Readonly view of a Cylinder: exposes data fields without mutation methods.
@@ -121,27 +171,7 @@ function Cylinder.FromPoints(PointA : Vector3, PointB : Vector3, Radius : number
 	local AxisVec : vector = vector_create(Axis.X, Axis.Y, Axis.Z)
 	local Height : number = vector_magnitude(AxisVec)
 
-	local CoordinateFrame : CFrame
-	local AxisDirection : Vector3
-	if Height > EPSILON then
-		local AxisDirectionVec : vector = AxisVec / Height
-		AxisDirection = ToVector3(AxisDirectionVec)
-		local RightVec : vector = vector_cross(AxisDirectionVec, ToNativeVector(Vector3_xAxis))
-		local RightMag : number = vector_magnitude(RightVec)
-		if RightMag < EPSILON then
-			RightVec = vector_cross(AxisDirectionVec, ToNativeVector(Vector3_zAxis))
-			RightMag = vector_magnitude(RightVec)
-		end
-
-		local Right : vector = RightVec / RightMag
-		local Forward : vector = vector_cross(Right, AxisDirectionVec)
-		local ForwardMagnitude : number = vector_magnitude(Forward)
-		Forward = Forward / ForwardMagnitude
-		CoordinateFrame = CFrame.fromMatrix(Center, ToVector3(Right), AxisDirection, -ToVector3(Forward))
-	else
-		CoordinateFrame = CFrame.new(Center)
-		AxisDirection = Vector3_yAxis
-	end
+	local CoordinateFrame : CFrame, AxisDirection : Vector3 = BuildCoordinateFrameFromSegment(Center, AxisVec, Height)
 
 	local self = setmetatable({}, Cylinder) :: any
 	self.CoordinateFrame = CoordinateFrame

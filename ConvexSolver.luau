@@ -16,6 +16,7 @@ local EPSILON : number = 1e-8
 local CONVEX_MAX_ITERATIONS : number = 64
 local POLYTOPE_MAX_ITERATIONS : number = 64
 local POLYTOPE_TOLERANCE : number = 1e-6
+local ZERO_VECTOR : vector = vector_create(0, 0, 0)
 
 local SUPPORT_MODE_FUNCTIONS : number = 1
 local SUPPORT_MODE_PRIMITIVES : number = 2
@@ -204,14 +205,45 @@ local function SupportPrimitive(Kind : PrimitiveKind, PrimitiveData : Primitive,
 	return Center + (Direction / Length) * TargetSphere.Radius
 end
 
-local function SupportFromFunctions(SupportA : SupportFunction, SupportB : SupportFunction, Direction : vector) : SupportPoint
+local function AcquireSupportPoint(SupportPool : { SupportPoint }) : SupportPoint
+	local PoolCount : number = #SupportPool
+	local Existing : SupportPoint? = SupportPool[PoolCount]
+	if Existing then
+		SupportPool[PoolCount] = nil :: any
+		return Existing
+	end
+
+	return {
+		Point = ZERO_VECTOR,
+		PointA = ZERO_VECTOR,
+		PointB = ZERO_VECTOR,
+	}
+end
+
+local function ReleaseSupportPoint(SupportPool : { SupportPoint }, PointData : SupportPoint)
+	SupportPool[#SupportPool + 1] = PointData
+end
+
+local function WriteSupportPoint(Out : SupportPoint, PointA : vector, PointB : vector) : SupportPoint
+	Out.PointA = PointA
+	Out.PointB = PointB
+	Out.Point = PointA - PointB
+	return Out
+end
+
+local function SupportFromFunctions(
+	SupportA : SupportFunction,
+	SupportB : SupportFunction,
+	Direction : vector,
+	Out : SupportPoint?
+) : SupportPoint
 	local PointA : vector = SupportA(Direction)
 	local PointB : vector = SupportB(-Direction)
-	return {
-		Point = PointA - PointB,
-		PointA = PointA,
-		PointB = PointB,
-	}
+	return WriteSupportPoint(Out or {
+		Point = ZERO_VECTOR,
+		PointA = ZERO_VECTOR,
+		PointB = ZERO_VECTOR,
+	}, PointA, PointB)
 end
 
 local function SupportFromPrimitives(
@@ -219,15 +251,16 @@ local function SupportFromPrimitives(
 	PrimitiveA : Primitive,
 	KindB : PrimitiveKind,
 	PrimitiveB : Primitive,
-	Direction : vector
+	Direction : vector,
+	Out : SupportPoint?
 ) : SupportPoint
 	local PointA : vector = SupportPrimitive(KindA, PrimitiveA, Direction)
 	local PointB : vector = SupportPrimitive(KindB, PrimitiveB, -Direction)
-	return {
-		Point = PointA - PointB,
-		PointA = PointA,
-		PointB = PointB,
-	}
+	return WriteSupportPoint(Out or {
+		Point = ZERO_VECTOR,
+		PointA = ZERO_VECTOR,
+		PointB = ZERO_VECTOR,
+	}, PointA, PointB)
 end
 
 local function SupportDispatch(
@@ -236,37 +269,51 @@ local function SupportDispatch(
 	B : SupportFunction | Primitive,
 	Direction : vector,
 	KindA : PrimitiveKind?,
-	KindB : PrimitiveKind?
+	KindB : PrimitiveKind?,
+	Out : SupportPoint?
 ) : SupportPoint
 	if Mode == SUPPORT_MODE_FUNCTIONS then
-		return SupportFromFunctions(A :: SupportFunction, B :: SupportFunction, Direction)
+		return SupportFromFunctions(A :: SupportFunction, B :: SupportFunction, Direction, Out)
 	end
 
-	return SupportFromPrimitives(KindA :: PrimitiveKind, A :: Primitive, KindB :: PrimitiveKind, B :: Primitive, Direction)
+	return SupportFromPrimitives(KindA :: PrimitiveKind, A :: Primitive, KindB :: PrimitiveKind, B :: Primitive, Direction, Out)
 end
 
-local function SetSimplexPoint(Simplex : { SupportPoint }, A : SupportPoint)
+local function RecycleSimplexPoints(
+	Simplex : { SupportPoint },
+	SupportPool : { SupportPoint },
+	KeepA : SupportPoint?,
+	KeepB : SupportPoint?,
+	KeepC : SupportPoint?
+)
+	for Index : number = 1, #Simplex do
+		local PointData : SupportPoint = Simplex[Index]
+		if PointData ~= KeepA and PointData ~= KeepB and PointData ~= KeepC then
+			ReleaseSupportPoint(SupportPool, PointData)
+		end
+		Simplex[Index] = nil :: any
+	end
+end
+
+local function SetSimplexPoint(Simplex : { SupportPoint }, A : SupportPoint, SupportPool : { SupportPoint })
+	RecycleSimplexPoints(Simplex, SupportPool, A, nil, nil)
 	Simplex[1] = A
-	Simplex[2] = nil :: any
-	Simplex[3] = nil :: any
-	Simplex[4] = nil :: any
 end
 
-local function SetSimplexLine(Simplex : { SupportPoint }, B : SupportPoint, A : SupportPoint)
+local function SetSimplexLine(Simplex : { SupportPoint }, B : SupportPoint, A : SupportPoint, SupportPool : { SupportPoint })
+	RecycleSimplexPoints(Simplex, SupportPool, B, A, nil)
 	Simplex[1] = B
 	Simplex[2] = A
-	Simplex[3] = nil :: any
-	Simplex[4] = nil :: any
 end
 
-local function SetSimplexTriangle(Simplex : { SupportPoint }, C : SupportPoint, B : SupportPoint, A : SupportPoint)
+local function SetSimplexTriangle(Simplex : { SupportPoint }, C : SupportPoint, B : SupportPoint, A : SupportPoint, SupportPool : { SupportPoint })
+	RecycleSimplexPoints(Simplex, SupportPool, C, B, A)
 	Simplex[1] = C
 	Simplex[2] = B
 	Simplex[3] = A
-	Simplex[4] = nil :: any
 end
 
-local function HandleLine(Simplex : { SupportPoint }, Direction : { vector }) : boolean
+local function HandleLine(Simplex : { SupportPoint }, SupportPool : { SupportPoint }) : (boolean, vector)
 	local B : SupportPoint = Simplex[1]
 	local A : SupportPoint = Simplex[2]
 	local AB : vector = B.Point - A.Point
@@ -275,19 +322,17 @@ local function HandleLine(Simplex : { SupportPoint }, Direction : { vector }) : 
 	if SameDirection(AB, AO) then
 		local Perpendicular : vector = TripleProduct(AB, AO, AB)
 		if IsNearZero(Perpendicular) then
-			return true
+			return true, Perpendicular
 		end
 
-		Direction[1] = Perpendicular
-		return false
+		return false, Perpendicular
 	end
 
-	SetSimplexPoint(Simplex, A)
-	Direction[1] = AO
-	return IsNearZero(AO)
+	SetSimplexPoint(Simplex, A, SupportPool)
+	return IsNearZero(AO), AO
 end
 
-local function HandleTriangle(Simplex : { SupportPoint }, Direction : { vector }) : boolean
+local function HandleTriangle(Simplex : { SupportPoint }, Direction : vector, SupportPool : { SupportPoint }) : (boolean, vector)
 	local C : SupportPoint = Simplex[1]
 	local B : SupportPoint = Simplex[2]
 	local A : SupportPoint = Simplex[3]
@@ -300,43 +345,42 @@ local function HandleTriangle(Simplex : { SupportPoint }, Direction : { vector }
 	local ABCxAC : vector = vector_cross(ABC, AC)
 	if SameDirection(ABCxAC, AO) then
 		if SameDirection(AC, AO) then
-			SetSimplexLine(Simplex, C, A)
+			SetSimplexLine(Simplex, C, A, SupportPool)
 			local Perpendicular : vector = TripleProduct(AC, AO, AC)
 			if IsNearZero(Perpendicular) then
-				return true
+				return true, Perpendicular
 			end
 
-			Direction[1] = Perpendicular
-			return false
+			return false, Perpendicular
 		end
 
-		SetSimplexLine(Simplex, B, A)
-		return HandleLine(Simplex, Direction)
+		SetSimplexLine(Simplex, B, A, SupportPool)
+		return HandleLine(Simplex, SupportPool)
 	end
 
 	local ABxABC : vector = vector_cross(AB, ABC)
 	if SameDirection(ABxABC, AO) then
-		SetSimplexLine(Simplex, B, A)
-		return HandleLine(Simplex, Direction)
+		SetSimplexLine(Simplex, B, A, SupportPool)
+		return HandleLine(Simplex, SupportPool)
 	end
 
 	if SameDirection(ABC, AO) then
-		Direction[1] = ABC
+		Direction = ABC
 	else
-		SetSimplexTriangle(Simplex, B, C, A)
-		Direction[1] = -ABC
+		SetSimplexTriangle(Simplex, B, C, A, SupportPool)
+		Direction = -ABC
 	end
 
-	return IsNearZero(Direction[1])
+	return IsNearZero(Direction), Direction
 end
 
-local function DoSimplex(Simplex : { SupportPoint }, Direction : { vector }) : boolean
+local function DoSimplex(Simplex : { SupportPoint }, Direction : vector, SupportPool : { SupportPoint }) : (boolean, vector)
 	local Count : number = #Simplex
 
 	if Count == 2 then
-		return HandleLine(Simplex, Direction)
+		return HandleLine(Simplex, SupportPool)
 	elseif Count == 3 then
-		return HandleTriangle(Simplex, Direction)
+		return HandleTriangle(Simplex, Direction, SupportPool)
 	end
 
 	local D : SupportPoint = Simplex[1]
@@ -354,24 +398,21 @@ local function DoSimplex(Simplex : { SupportPoint }, Direction : { vector }) : b
 	local ADB : vector = vector_cross(AD, AB)
 
 	if SameDirection(ABC, AO) then
-		SetSimplexTriangle(Simplex, C, B, A)
-		Direction[1] = ABC
-		return HandleTriangle(Simplex, Direction)
+		SetSimplexTriangle(Simplex, C, B, A, SupportPool)
+		return HandleTriangle(Simplex, ABC, SupportPool)
 	end
 
 	if SameDirection(ACD, AO) then
-		SetSimplexTriangle(Simplex, D, C, A)
-		Direction[1] = ACD
-		return HandleTriangle(Simplex, Direction)
+		SetSimplexTriangle(Simplex, D, C, A, SupportPool)
+		return HandleTriangle(Simplex, ACD, SupportPool)
 	end
 
 	if SameDirection(ADB, AO) then
-		SetSimplexTriangle(Simplex, B, D, A)
-		Direction[1] = ADB
-		return HandleTriangle(Simplex, Direction)
+		SetSimplexTriangle(Simplex, B, D, A, SupportPool)
+		return HandleTriangle(Simplex, ADB, SupportPool)
 	end
 
-	return true
+	return true, Direction
 end
 
 local function ContainsSupportPoint(Simplex : { SupportPoint }, Candidate : SupportPoint) : boolean
@@ -391,7 +432,8 @@ local function ExpandSimplexToTetrahedron(
 	B : SupportFunction | Primitive,
 	KindA : PrimitiveKind?,
 	KindB : PrimitiveKind?,
-	Simplex : { SupportPoint }
+	Simplex : { SupportPoint },
+	SupportPool : { SupportPoint }
 ) : boolean
 	while #Simplex < 4 do
 		local Direction : vector
@@ -414,10 +456,19 @@ local function ExpandSimplexToTetrahedron(
 			Direction = vector_create(1, 0, 0)
 		end
 
-		local Candidate : SupportPoint = SupportDispatch(Mode, A, B, Direction, KindA, KindB)
+		local Candidate : SupportPoint = SupportDispatch(
+			Mode,
+			A,
+			B,
+			Direction,
+			KindA,
+			KindB,
+			AcquireSupportPoint(SupportPool)
+		)
 		if ContainsSupportPoint(Simplex, Candidate) then
-			Candidate = SupportDispatch(Mode, A, B, -Direction, KindA, KindB)
+			Candidate = SupportDispatch(Mode, A, B, -Direction, KindA, KindB, Candidate)
 			if ContainsSupportPoint(Simplex, Candidate) then
+				ReleaseSupportPoint(SupportPool, Candidate)
 				return false
 			end
 		end
@@ -601,32 +652,52 @@ local function IntersectsInternal(
 			InitialDirection = vector_create(1, 0, 0)
 		end
 	end
-	local FirstSupport : SupportPoint = SupportDispatch(Mode, A, B, InitialDirection, KindA, KindB)
+	local SupportPool : { SupportPoint } = table_create(8) :: { SupportPoint }
+	local FirstSupport : SupportPoint = SupportDispatch(
+		Mode,
+		A,
+		B,
+		InitialDirection,
+		KindA,
+		KindB,
+		AcquireSupportPoint(SupportPool)
+	)
 	local Simplex : { SupportPoint } = { FirstSupport }
 
-	local Direction : { vector } = { -FirstSupport.Point }
-	if IsNearZero(Direction[1]) then
-		Direction[1] = vector_create(0, 1, 0)
+	local Direction : vector = -FirstSupport.Point
+	if IsNearZero(Direction) then
+		Direction = vector_create(0, 1, 0)
 	end
 
 	for _ = 1, CONVEX_MAX_ITERATIONS do
-		local SearchDirection : vector = Direction[1]
+		local SearchDirection : vector = Direction
 		if IsNearZero(SearchDirection) then
 			return true, Simplex
 		end
 
-		local NewPoint : SupportPoint = SupportDispatch(Mode, A, B, SearchDirection, KindA, KindB)
+		local NewPoint : SupportPoint = SupportDispatch(
+			Mode,
+			A,
+			B,
+			SearchDirection,
+			KindA,
+			KindB,
+			AcquireSupportPoint(SupportPool)
+		)
 		if vector_dot(NewPoint.Point, SearchDirection) < -EPSILON then
+			ReleaseSupportPoint(SupportPool, NewPoint)
 			return false, Simplex
 		end
 
 		Simplex[#Simplex + 1] = NewPoint
 
-		if DoSimplex(Simplex, Direction) then
+		local ContainsOrigin : boolean
+		ContainsOrigin, Direction = DoSimplex(Simplex, Direction, SupportPool)
+		if ContainsOrigin then
 			return true, Simplex
 		end
 
-		if IsNearZero(Direction[1]) then
+		if IsNearZero(Direction) then
 			return true, Simplex
 		end
 	end
@@ -871,7 +942,9 @@ local function ExpandPolytopeInternal(
 	KindB : PrimitiveKind?,
 	Simplex : { SupportPoint }
 ) : ManifoldResult
-	if #Simplex < 4 and not ExpandSimplexToTetrahedron(Mode, A, B, KindA, KindB, Simplex) then
+	local SupportPool : { SupportPoint } = table_create(8) :: { SupportPoint }
+
+	if #Simplex < 4 and not ExpandSimplexToTetrahedron(Mode, A, B, KindA, KindB, Simplex, SupportPool) then
 		return FallbackManifoldFromSimplex(Simplex)
 	end
 
@@ -938,10 +1011,19 @@ local function ExpandPolytopeInternal(
 			break
 		end
 
-		local NewPoint : SupportPoint = SupportDispatch(Mode, A, B, BestFace.Normal, KindA, KindB)
+		local NewPoint : SupportPoint = SupportDispatch(
+			Mode,
+			A,
+			B,
+			BestFace.Normal,
+			KindA,
+			KindB,
+			AcquireSupportPoint(SupportPool)
+		)
 		local NewDistance : number = vector_dot(NewPoint.Point, BestFace.Normal)
 
 		if NewDistance - BestFace.Distance <= POLYTOPE_TOLERANCE then
+			ReleaseSupportPoint(SupportPool, NewPoint)
 			local ContactA : vector, ContactB : vector = ComputeFaceContacts(Polytope, BestFace)
 			return {
 				Depth = BestFace.Distance,
@@ -952,6 +1034,7 @@ local function ExpandPolytopeInternal(
 		end
 
 		if ContainsSupportPoint(Polytope, NewPoint) then
+			ReleaseSupportPoint(SupportPool, NewPoint)
 			local ContactA : vector, ContactB : vector = ComputeFaceContacts(Polytope, BestFace)
 			return {
 				Depth = BestFace.Distance,

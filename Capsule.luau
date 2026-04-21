@@ -11,10 +11,12 @@ local Vector3_zAxis : Vector3 = Vector3.zAxis
 
 local max : (...number) -> number = math.max
 local min : (...number) -> number = math.min
+local abs : (number) -> number = math.abs
 
 local vector_cross : (vector, vector) -> vector = vector.cross
 local vector_magnitude : (vector) -> number = vector.magnitude
 local vector_create : (number, number, number) -> vector = vector.create
+local vector_dot : (vector, vector) -> number = vector.dot
 
 local EPSILON : number = 1e-6
 
@@ -24,6 +26,54 @@ end
 
 local function ToVector3(Value : vector) : Vector3
 	return Vector3_new(Value.x, Value.y, Value.z)
+end
+
+local function BuildCoordinateFrameFromSegment(Center : Vector3, AxisVec : vector, Height : number) : CFrame
+	if Height <= EPSILON then
+		return CFrame.new(Center)
+	end
+
+	local UpVector : vector = AxisVec / Height
+	local RightVector : vector = vector_cross(UpVector, ToNativeVector(Vector3_xAxis))
+	local RightMagnitude : number = vector_magnitude(RightVector)
+
+	if RightMagnitude <= EPSILON then
+		RightVector = vector_cross(UpVector, ToNativeVector(Vector3_zAxis))
+		RightMagnitude = vector_magnitude(RightVector)
+	end
+
+	if RightMagnitude <= EPSILON then
+		return CFrame.new(Center)
+	end
+
+	RightVector /= RightMagnitude
+
+	local ForwardVector : vector = vector_cross(RightVector, UpVector)
+	local ForwardMagnitude : number = vector_magnitude(ForwardVector)
+	if ForwardMagnitude <= EPSILON then
+		return CFrame.new(Center)
+	end
+
+	ForwardVector /= ForwardMagnitude
+
+	if abs(vector_dot(RightVector, UpVector)) > 1e-4
+		or abs(vector_dot(RightVector, ForwardVector)) > 1e-4
+		or abs(vector_dot(UpVector, ForwardVector)) > 1e-4
+	then
+		return CFrame.new(Center)
+	end
+
+	local CoordinateFrame : CFrame = CFrame.fromMatrix(
+		Center,
+		ToVector3(RightVector),
+		ToVector3(UpVector),
+		-ToVector3(ForwardVector)
+	)
+	if CoordinateFrame ~= CoordinateFrame then
+		return CFrame.new(Center)
+	end
+
+	return CoordinateFrame
 end
 
 -- Readonly view of a Capsule: exposes data fields without mutation methods.
@@ -112,29 +162,7 @@ function Capsule.FromPoints(PointA : Vector3, PointB : Vector3, Radius : number)
 	local AxisVec : vector = vector_create(Axis.X, Axis.Y, Axis.Z)
 	local Height : number = vector_magnitude(AxisVec)
 
-	local CoordinateFrame : CFrame
-	if Height > EPSILON then
-		local UpVector : vector = AxisVec / Height
-		local CrossVec : vector = vector_cross(UpVector, ToNativeVector(Vector3_xAxis))
-		local CrossMag : number = vector_magnitude(CrossVec)
-
-		if CrossMag <= EPSILON then
-			CrossVec = vector_cross(UpVector, ToNativeVector(Vector3_zAxis))
-			CrossMag = vector_magnitude(CrossVec)
-		end
-
-		if CrossMag > EPSILON then
-			local LookVector : vector = CrossVec / CrossMag
-			CoordinateFrame = CFrame.lookAlong(Center, ToVector3(LookVector), ToVector3(UpVector))
-		else
-			CoordinateFrame = CFrame.new(Center)
-		end
-		if CoordinateFrame ~= CoordinateFrame then
-			CoordinateFrame = CFrame.new(Center)
-		end
-	else
-		CoordinateFrame = CFrame.new(Center)
-	end
+	local CoordinateFrame : CFrame = BuildCoordinateFrameFromSegment(Center, AxisVec, Height)
 
 	local self = setmetatable({}, Capsule) :: any
 	self.CoordinateFrame = CoordinateFrame

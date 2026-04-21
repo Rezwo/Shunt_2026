@@ -89,6 +89,18 @@ local function RaycastHitLessThan<DataType>(A : RaycastHit<DataType>, B : Raycas
 	return A.Distance < B.Distance
 end
 
+local function CreateBuildStack(Capacity : number) : { BuildStackEntry }
+	local Stack : { BuildStackEntry } = table_create(Capacity) :: { BuildStackEntry }
+	for Index : number = 1, Capacity do
+		Stack[Index] = {
+			ParentIndex = 0,
+			StartIndex = 0,
+			EndIndex = 0,
+		}
+	end
+	return Stack
+end
+
 local function CalculateSurfaceArea(Minimum : vector, Maximum : vector) : number
 	local Extent : vector = Maximum - Minimum
 	return 2.0 * (Extent.x * Extent.y + Extent.y * Extent.z + Extent.z * Extent.x)
@@ -240,7 +252,8 @@ function BoundingVolumeHierarchy.Build<DataType>(
 		}
 	end
 
-	local BuildStack : { BuildStackEntry } = table_create(128) :: { BuildStackEntry }
+	local BuildStackCapacity : number = max(2, PrimitiveCount * 2)
+	local BuildStack : { BuildStackEntry } = CreateBuildStack(BuildStackCapacity)
 	local BinCounts : { number } = table_create(BIN_COUNT) :: { number }
 	local BinBoundingBoxMinimum : { vector } = table_create(BIN_COUNT) :: { vector }
 	local BinBoundingBoxMaximum : { vector } = table_create(BIN_COUNT) :: { vector }
@@ -252,7 +265,10 @@ function BoundingVolumeHierarchy.Build<DataType>(
 	local LeafCount : number = 0
 
 	local StackPointer : number = 1
-	BuildStack[1] = { ParentIndex = -1, StartIndex = 1, EndIndex = PrimitiveCount + 1 }
+	local RootEntry : BuildStackEntry = BuildStack[1]
+	RootEntry.ParentIndex = -1
+	RootEntry.StartIndex = 1
+	RootEntry.EndIndex = PrimitiveCount + 1
 
 	while StackPointer > 0 do
 		local Entry : BuildStackEntry = BuildStack[StackPointer]
@@ -423,22 +439,14 @@ function BoundingVolumeHierarchy.Build<DataType>(
 
 		StackPointer += 1
 		local RightEntry : BuildStackEntry = BuildStack[StackPointer]
-		if RightEntry then
-			RightEntry.ParentIndex = CurrentNodeIndex
-			RightEntry.StartIndex = MiddleIndex
-			RightEntry.EndIndex = EndIndex
-		else
-			BuildStack[StackPointer] = { ParentIndex = CurrentNodeIndex, StartIndex = MiddleIndex, EndIndex = EndIndex }
-		end
+		RightEntry.ParentIndex = CurrentNodeIndex
+		RightEntry.StartIndex = MiddleIndex
+		RightEntry.EndIndex = EndIndex
 		StackPointer += 1
 		local LeftEntry : BuildStackEntry = BuildStack[StackPointer]
-		if LeftEntry then
-			LeftEntry.ParentIndex = CurrentNodeIndex
-			LeftEntry.StartIndex = StartIndex
-			LeftEntry.EndIndex = MiddleIndex
-		else
-			BuildStack[StackPointer] = { ParentIndex = CurrentNodeIndex, StartIndex = StartIndex, EndIndex = MiddleIndex }
-		end
+		LeftEntry.ParentIndex = CurrentNodeIndex
+		LeftEntry.StartIndex = StartIndex
+		LeftEntry.EndIndex = MiddleIndex
 	end
 
 	return {

@@ -5,6 +5,7 @@
 local sqrt : (number) -> number = math.sqrt
 local abs : (number) -> number = math.abs
 local huge : number = math.huge
+local max : (...number) -> number = math.max
 
 local table_create = table.create
 
@@ -86,7 +87,8 @@ function SeparatingAxisTheorem.TestBoxBoxFast(
 	local R10 : number = vector_dot(AY, BX) local R11 : number = vector_dot(AY, BY) local R12 : number = vector_dot(AY, BZ)
 	local R20 : number = vector_dot(AZ, BX) local R21 : number = vector_dot(AZ, BY) local R22 : number = vector_dot(AZ, BZ)
 
-	local E : number = 1e-6
+	local Scale : number = max(AHx, AHy, AHz, BHx, BHy, BHz, 1)
+	local E : number = max(1e-6, EPSILON * Scale)
 	local A00 : number = abs(R00)+E local A01 : number = abs(R01)+E local A02 : number = abs(R02)+E
 	local A10 : number = abs(R10)+E local A11 : number = abs(R11)+E local A12 : number = abs(R12)+E
 	local A20 : number = abs(R20)+E local A21 : number = abs(R21)+E local A22 : number = abs(R22)+E
