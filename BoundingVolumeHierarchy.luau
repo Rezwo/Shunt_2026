@@ -157,6 +157,7 @@ local function RaycastAxisAlignedBoundingBox(
 	Maximum : vector,
 	Origin : vector,
 	Direction : vector,
+	InverseDirection : vector,
 	MaximumDistance : number
 ) : (boolean, number, number)
 	local TEnter : number = 0
@@ -167,9 +168,8 @@ local function RaycastAxisAlignedBoundingBox(
 			return false, 0, 0
 		end
 	else
-		local InvX : number = 1.0 / Direction.x
-		local TX1 : number = (Minimum.x - Origin.x) * InvX
-		local TX2 : number = (Maximum.x - Origin.x) * InvX
+		local TX1 : number = (Minimum.x - Origin.x) * InverseDirection.x
+		local TX2 : number = (Maximum.x - Origin.x) * InverseDirection.x
 		if TX1 > TX2 then
 			TX1, TX2 = TX2, TX1
 		end
@@ -185,9 +185,8 @@ local function RaycastAxisAlignedBoundingBox(
 			return false, 0, 0
 		end
 	else
-		local InvY : number = 1.0 / Direction.y
-		local TY1 : number = (Minimum.y - Origin.y) * InvY
-		local TY2 : number = (Maximum.y - Origin.y) * InvY
+		local TY1 : number = (Minimum.y - Origin.y) * InverseDirection.y
+		local TY2 : number = (Maximum.y - Origin.y) * InverseDirection.y
 		if TY1 > TY2 then
 			TY1, TY2 = TY2, TY1
 		end
@@ -203,9 +202,8 @@ local function RaycastAxisAlignedBoundingBox(
 			return false, 0, 0
 		end
 	else
-		local InvZ : number = 1.0 / Direction.z
-		local TZ1 : number = (Minimum.z - Origin.z) * InvZ
-		local TZ2 : number = (Maximum.z - Origin.z) * InvZ
+		local TZ1 : number = (Minimum.z - Origin.z) * InverseDirection.z
+		local TZ2 : number = (Maximum.z - Origin.z) * InverseDirection.z
 		if TZ1 > TZ2 then
 			TZ1, TZ2 = TZ2, TZ1
 		end
@@ -726,6 +724,11 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 	local Nodes : { Node } = Hierarchy.Nodes
 	local Primitives : { Primitive<DataType> } = Hierarchy.Primitives
 	local CurrentMaximumDistance : number = MaximumDistance or huge
+	local InverseDirection : vector = vector_create(
+		if abs(Direction.x) < EPSILON then 0 else 1.0 / Direction.x,
+		if abs(Direction.y) < EPSILON then 0 else 1.0 / Direction.y,
+		if abs(Direction.z) < EPSILON then 0 else 1.0 / Direction.z
+	)
 
 	local HitData : DataType? = nil
 	local HitDistance : number = 0
@@ -739,12 +742,12 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 		StackPointer -= 1
 
 		local CurrentNode : Node = Nodes[NodeIndex]
-		local NodeHit : boolean = false
-		NodeHit = RaycastAxisAlignedBoundingBox(
+		local NodeHit : boolean = RaycastAxisAlignedBoundingBox(
 			CurrentNode.BoundingBoxMinimum,
 			CurrentNode.BoundingBoxMaximum,
 			Origin,
 			Direction,
+			InverseDirection,
 			CurrentMaximumDistance
 		)
 
@@ -761,6 +764,7 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 						CurrentPrimitive.BoundingBox.Maximum,
 						Origin,
 						Direction,
+						InverseDirection,
 						CurrentMaximumDistance
 					)
 
@@ -782,6 +786,7 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 				LeftNode.BoundingBoxMaximum,
 				Origin,
 				Direction,
+				InverseDirection,
 				CurrentMaximumDistance
 			)
 			local RightHit : boolean, RightTEnter : number = RaycastAxisAlignedBoundingBox(
@@ -789,6 +794,7 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 				RightNode.BoundingBoxMaximum,
 				Origin,
 				Direction,
+				InverseDirection,
 				CurrentMaximumDistance
 			)
 
@@ -838,6 +844,11 @@ function BoundingVolumeHierarchy.RaycastAll<DataType>(
 	local Nodes : { Node } = Hierarchy.Nodes
 	local Primitives : { Primitive<DataType> } = Hierarchy.Primitives
 	local Limit : number = MaximumDistance or huge
+	local InverseDirection : vector = vector_create(
+		if abs(Direction.x) < EPSILON then 0 else 1.0 / Direction.x,
+		if abs(Direction.y) < EPSILON then 0 else 1.0 / Direction.y,
+		if abs(Direction.z) < EPSILON then 0 else 1.0 / Direction.z
+	)
 
 	local StackPointer : number = 1
 	local RaycastAllTraversalStack : { number } = CreateQueryStack(Hierarchy.NodeCount)
@@ -848,12 +859,12 @@ function BoundingVolumeHierarchy.RaycastAll<DataType>(
 		StackPointer -= 1
 
 		local CurrentNode : Node = Nodes[NodeIndex]
-		local NodeHit : boolean = false
-		NodeHit = RaycastAxisAlignedBoundingBox(
+		local NodeHit : boolean = RaycastAxisAlignedBoundingBox(
 			CurrentNode.BoundingBoxMinimum,
 			CurrentNode.BoundingBoxMaximum,
 			Origin,
 			Direction,
+			InverseDirection,
 			Limit
 		)
 
@@ -870,6 +881,7 @@ function BoundingVolumeHierarchy.RaycastAll<DataType>(
 						CurrentPrimitive.BoundingBox.Maximum,
 						Origin,
 						Direction,
+						InverseDirection,
 						Limit
 					)
 
