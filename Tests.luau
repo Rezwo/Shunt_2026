@@ -424,6 +424,22 @@ local function BoundingVolumeHierarchyRaycastAgreement()
 	end
 end
 
+local function BoundingVolumeHierarchyRaycastMaximumDistanceRegression()
+	local TargetBox = Collision.Box.New(CFrame.new(10, 0, 0), Vector3.new(4, 4, 4))
+	local Hierarchy = Collision.BuildBoundingVolumeHierarchyFromBoxes({ TargetBox })
+	local Origin : Vector3 = Vector3.new(0, 0, 0)
+	local Direction : Vector3 = Vector3.new(1, 0, 0)
+
+	Assert(
+		Collision.RaycastAgainstBoundingVolumeHierarchy(Hierarchy, Origin, Direction, 7) == nil,
+		"BVH raycast should respect maximum distance when the first hit is beyond the limit"
+	)
+
+	local Hit = Collision.RaycastAgainstBoundingVolumeHierarchy(Hierarchy, Origin, Direction, 8)
+	Assert(Hit ~= nil, "BVH raycast should hit when the distance limit reaches the box entry point")
+	Assert(math.abs((Hit :: any).Distance - 8) < 1e-4, "BVH raycast distance should match the box entry distance")
+end
+
 local function BoundingVolumeHierarchyLargeQueryRegression()
 	local Boxes : { any } = table.create(96)
 	for Index : number = 1, 96 do
@@ -630,6 +646,7 @@ local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "SpatialHashGridRegression", Run = SpatialHashGridRegression },
 	{ Name = "BoundingVolumeHierarchyAgreement", Run = BoundingVolumeHierarchyAgreement },
 	{ Name = "BoundingVolumeHierarchyRaycastAgreement", Run = BoundingVolumeHierarchyRaycastAgreement },
+	{ Name = "BoundingVolumeHierarchyRaycastMaximumDistanceRegression", Run = BoundingVolumeHierarchyRaycastMaximumDistanceRegression },
 	{ Name = "BoundingVolumeHierarchyLargeQueryRegression", Run = BoundingVolumeHierarchyLargeQueryRegression },
 	{ Name = "GenericShapeResultRegression", Run = GenericShapeResultRegression },
 	{ Name = "ConvexSolverCompatibilityRegression", Run = ConvexSolverCompatibilityRegression },

@@ -80,7 +80,8 @@ type SceneData = {
 
 type RayQuery = {
 	Origin : Vector3,
-	Direction : Vector3,
+	DirectionUnit : Vector3,
+	Displacement : Vector3,
 }
 
 type BoxQuery = {
@@ -346,7 +347,8 @@ local function GenerateRayQueries(
 
 		Queries[Index] = {
 			Origin = Origin,
-			Direction = Direction,
+			DirectionUnit = Direction / Config.RayLength,
+			Displacement = Direction,
 		}
 	end
 
@@ -591,7 +593,7 @@ end
 local function BruteForceRaycast(
 	Scene : SceneData,
 	Origin : Vector3,
-	Direction : Vector3,
+	DirectionUnit : Vector3,
 	MaximumDistance : number
 ) : BasePart?
 	local BestPart : BasePart? = nil
@@ -599,7 +601,7 @@ local function BruteForceRaycast(
 
 	for Index : number = 1, #Scene.Parts do
 		local Part : BasePart = Scene.Parts[Index]
-		local Distance : number? = Collision.RaycastAgainstBox(Origin, Direction, Scene.PartToBox[Part])
+		local Distance : number? = Collision.RaycastAgainstBox(Origin, DirectionUnit, Scene.PartToBox[Part])
 		if Distance ~= nil and Distance <= BestDistance then
 			BestDistance = Distance
 			BestPart = Part
@@ -625,7 +627,7 @@ local function BenchmarkRaycast(
 			local Hits : number = 0
 			for Index : number = 1, #Queries do
 				local Query : RayQuery = Queries[Index]
-				if Workspace:Raycast(Query.Origin, Query.Direction, RobloxParams) ~= nil then
+				if Workspace:Raycast(Query.Origin, Query.Displacement, RobloxParams) ~= nil then
 					Hits += 1
 				end
 			end
@@ -643,7 +645,7 @@ local function BenchmarkRaycast(
 				if Collision.RaycastAgainstBoundingVolumeHierarchy(
 					Scene.PartHierarchy,
 					Query.Origin,
-					Query.Direction,
+					Query.DirectionUnit,
 					Config.RayLength
 				) ~= nil then
 					Hits += 1
@@ -656,7 +658,7 @@ local function BenchmarkRaycast(
 	return BuildComparisonRound(
 		"Raycast first-hit (axis scene)",
 		true,
-		"Origins are generated outside parts, and axis-aligned blocks make stored AABBs line up with actual geometry.",
+		"Roblox uses displacement rays; Shunt uses unit direction plus max distance. Origins stay outside parts.",
 		RobloxTiming,
 		ShuntTiming
 	)
@@ -1195,12 +1197,12 @@ local function CheckRaycastAgreement(
 
 	for Index : number = 1, Checked do
 		local Query : RayQuery = Queries[Index]
-		local Expected : BasePart? = BruteForceRaycast(Scene, Query.Origin, Query.Direction, MaximumDistance)
-		local RobloxResult : RaycastResult? = Workspace:Raycast(Query.Origin, Query.Direction, RobloxParams)
+		local Expected : BasePart? = BruteForceRaycast(Scene, Query.Origin, Query.DirectionUnit, MaximumDistance)
+		local RobloxResult : RaycastResult? = Workspace:Raycast(Query.Origin, Query.Displacement, RobloxParams)
 		local ShuntResult = Collision.RaycastAgainstBoundingVolumeHierarchy(
 			Scene.PartHierarchy,
 			Query.Origin,
-			Query.Direction,
+			Query.DirectionUnit,
 			MaximumDistance
 		)
 
