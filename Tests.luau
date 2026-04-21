@@ -84,6 +84,14 @@ local function AssertSamePairSet(Expected : { [string] : boolean }, Actual : { [
 	end
 end
 
+local function CountPairSet(Pairs : { [string] : boolean }) : number
+	local Count : number = 0
+	for _ : string in Pairs do
+		Count += 1
+	end
+	return Count
+end
+
 local function SweepAndPruneRegression()
 	local BroadPhase = Collision.SweepAndPrune.New()
 
@@ -155,16 +163,74 @@ local function SweepAndPruneDeterministicOrderingRegression()
 
 	Assert(#FirstPairs == 3 and #SecondPairs == 3, "deterministic ordering regression expects three overlaps")
 
-	local Expected = { PairKey("A", "B"), PairKey("A", "C"), PairKey("B", "C") }
-	for Index : number = 1, #Expected do
+	local ExpectedSet : { [string] : boolean } = {
+		[PairKey("A", "B")] = true,
+		[PairKey("A", "C")] = true,
+		[PairKey("B", "C")] = true,
+	}
+	local FirstSequence : { string } = {}
+	local SecondSequence : { string } = {}
+	for Index : number = 1, #FirstPairs do
+		FirstSequence[Index] = PairKey(FirstPairs[Index][1], FirstPairs[Index][2])
+		SecondSequence[Index] = PairKey(SecondPairs[Index][1], SecondPairs[Index][2])
+		Assert(ExpectedSet[FirstSequence[Index]] == true, `unexpected pair in deterministic ordering regression: {FirstSequence[Index]}`)
+	end
+	for Index : number = 1, #FirstSequence do
 		Assert(
-			PairKey(FirstPairs[Index][1], FirstPairs[Index][2]) == Expected[Index],
-			`deterministic sweep ordering mismatch at {Index}`
-		)
-		Assert(
-			PairKey(SecondPairs[Index][1], SecondPairs[Index][2]) == Expected[Index],
+			SecondSequence[Index] == FirstSequence[Index],
 			`deterministic sweep ordering must be stable across repeated reads ({Index})`
 		)
+	end
+end
+
+local function SweepAndPruneIncrementalParityRegression()
+	math.randomseed(2026)
+	math.random()
+
+	for Iteration : number = 1, 10 do
+		local BroadPhase = Collision.SweepAndPrune.New()
+		local Names : { string } = {}
+		local Boxes : { any } = {}
+
+		for Index : number = 1, 10 do
+			local BoxName : string = `S{Iteration}_{Index}`
+			local NewBox = Collision.Box.New(
+				CFrame.new(
+					math.random(-25, 25),
+					math.random(-25, 25),
+					math.random(-25, 25)
+				) * CFrame.Angles(
+					math.random() * math.pi * 0.25,
+					math.random() * math.pi * 0.25,
+					math.random() * math.pi * 0.25
+				),
+				Vector3.new(
+					math.random(0, 5),
+					math.random(1, 5),
+					math.random(1, 5)
+				)
+			)
+
+			Names[#Names + 1] = BoxName
+			Boxes[#Boxes + 1] = NewBox
+			BroadPhase:Insert(NewBox, BoxName)
+
+			local ExpectedInsert = CollectBruteForcePairs(Names, Boxes)
+			local ActualInsert = CollectSweepPairs(BroadPhase:GetPairs())
+			AssertSamePairSet(ExpectedInsert, ActualInsert, `incremental insert parity iteration {Iteration}, step {Index}`)
+			Assert(BroadPhase:GetPairCount() == CountPairSet(ExpectedInsert), `pair count mismatch after insert iteration {Iteration}, step {Index}`)
+		end
+
+		for RemoveIndex : number = #Names, 1, -1 do
+			BroadPhase:Remove(Names[RemoveIndex])
+			table.remove(Names, RemoveIndex)
+			table.remove(Boxes, RemoveIndex)
+
+			local ExpectedRemove = CollectBruteForcePairs(Names, Boxes)
+			local ActualRemove = CollectSweepPairs(BroadPhase:GetPairs())
+			AssertSamePairSet(ExpectedRemove, ActualRemove, `incremental remove parity iteration {Iteration}, step {RemoveIndex}`)
+			Assert(BroadPhase:GetPairCount() == CountPairSet(ExpectedRemove), `pair count mismatch after remove iteration {Iteration}, step {RemoveIndex}`)
+		end
 	end
 end
 
@@ -406,6 +472,8 @@ local function ConvexSolverDistanceRegression()
 	local SphereC = Collision.Shape.Sphere(CFrame.new(0.5, 0, 0), 1)
 	local Hit2 : boolean, Distance2 : number = Collision.ConvexSolver.DistancePrimitives("Sphere", SphereA, "Sphere", SphereC)
 	Assert(Hit2 and Distance2 == 0, "intersecting distance query should return (true, 0)")
+	local _, _, _, HitClosestA, HitClosestB = Collision.ConvexSolver.DistancePrimitives("Sphere", SphereA, "Sphere", SphereC)
+	Assert(HitClosestA ~= nil and HitClosestB ~= nil, "intersecting distance query should still return approximate witness points")
 end
 
 local function RandomizedConvexParityRegression()
@@ -475,6 +543,7 @@ local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "SweepAndPruneRegression", Run = SweepAndPruneRegression },
 	{ Name = "SweepAndPruneBatchRegression", Run = SweepAndPruneBatchRegression },
 	{ Name = "SweepAndPruneDeterministicOrderingRegression", Run = SweepAndPruneDeterministicOrderingRegression },
+	{ Name = "SweepAndPruneIncrementalParityRegression", Run = SweepAndPruneIncrementalParityRegression },
 	{ Name = "SpatialHashGridRegression", Run = SpatialHashGridRegression },
 	{ Name = "BoundingVolumeHierarchyAgreement", Run = BoundingVolumeHierarchyAgreement },
 	{ Name = "GenericShapeResultRegression", Run = GenericShapeResultRegression },

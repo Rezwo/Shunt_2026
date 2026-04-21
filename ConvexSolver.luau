@@ -1132,7 +1132,12 @@ end
 function ConvexSolver.Distance(SupportA : SupportFunction, SupportB : SupportFunction) : (boolean, number, vector?, vector?, vector?)
 	local Hit : boolean, Simplex : { SupportPoint } = ConvexSolver.Intersects(SupportA, SupportB)
 	if Hit then
-		return true, 0, nil, nil, nil
+		local ClosestA : vector, ClosestB : vector, WitnessDistance : number = ClosestWitnessPointsFromSimplexToOrigin(Simplex)
+		local Normal : vector? = nil
+		if WitnessDistance > EPSILON then
+			Normal = (ClosestA - ClosestB) / WitnessDistance
+		end
+		return true, 0, Normal, ClosestA, ClosestB
 	end
 
 	local ClosestA : vector, ClosestB : vector, Distance : number = ClosestWitnessPointsFromSimplexToOrigin(Simplex)
@@ -1152,7 +1157,12 @@ function ConvexSolver.DistancePrimitives(
 ) : (boolean, number, vector?, vector?, vector?)
 	local Hit : boolean, Simplex : { SupportPoint } = ConvexSolver.IntersectsPrimitives(KindA, PrimitiveA, KindB, PrimitiveB)
 	if Hit then
-		return true, 0, nil, nil, nil
+		local ClosestA : vector, ClosestB : vector, WitnessDistance : number = ClosestWitnessPointsFromSimplexToOrigin(Simplex)
+		local Normal : vector? = nil
+		if WitnessDistance > EPSILON then
+			Normal = (ClosestA - ClosestB) / WitnessDistance
+		end
+		return true, 0, Normal, ClosestA, ClosestB
 	end
 
 	local ClosestA : vector, ClosestB : vector, Distance : number = ClosestWitnessPointsFromSimplexToOrigin(Simplex)

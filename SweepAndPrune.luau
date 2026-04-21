@@ -37,6 +37,7 @@ export type SweepAndPruneData<DataType> = {
 	Records : { [any] : Record<DataType> },
 	ActivePairs : { [number] : boolean },
 	PairMasks : { [number] : number },
+	IdToPairs : { [number] : { [number] : boolean } },
 	NextId : number,
 	FreeIds : { number },
 	IdToRecord : { [number] : Record<DataType> },
@@ -156,6 +157,40 @@ local function ComputePairMask<RecordType>(RecordA : Record<RecordType>, RecordB
 	return Mask
 end
 
+local function GetOrCreatePairSet<DataType>(self : SweepAndPrune<DataType>, Id : number) : { [number] : boolean }
+	local Existing : { [number] : boolean }? = self.IdToPairs[Id]
+	if Existing ~= nil then
+		return Existing
+	end
+
+	local NewSet : { [number] : boolean } = {}
+	self.IdToPairs[Id] = NewSet
+	return NewSet
+end
+
+local function LinkPairKey<DataType>(self : SweepAndPrune<DataType>, PairKey : number, IdA : number, IdB : number)
+	GetOrCreatePairSet(self, IdA)[PairKey] = true
+	GetOrCreatePairSet(self, IdB)[PairKey] = true
+end
+
+local function UnlinkPairKey<DataType>(self : SweepAndPrune<DataType>, PairKey : number, IdA : number, IdB : number)
+	local PairsA : { [number] : boolean }? = self.IdToPairs[IdA]
+	if PairsA ~= nil then
+		PairsA[PairKey] = nil
+		if next(PairsA) == nil then
+			self.IdToPairs[IdA] = nil
+		end
+	end
+
+	local PairsB : { [number] : boolean }? = self.IdToPairs[IdB]
+	if PairsB ~= nil then
+		PairsB[PairKey] = nil
+		if next(PairsB) == nil then
+			self.IdToPairs[IdB] = nil
+		end
+	end
+end
+
 local function SetPairAxisOverlap<DataType>(
 	self : SweepAndPrune<DataType>,
 	IdA : number,
@@ -187,8 +222,14 @@ local function SetPairAxisOverlap<DataType>(
 
 	if NewMask == 0 then
 		self.PairMasks[PairKey] = nil
+		if OldMask ~= 0 then
+			UnlinkPairKey(self, PairKey, IdA, IdB)
+		end
 	else
 		self.PairMasks[PairKey] = NewMask
+		if OldMask == 0 then
+			LinkPairKey(self, PairKey, IdA, IdB)
+		end
 	end
 
 	if WasActive and not IsActive then
@@ -265,9 +306,10 @@ end
 local function RebuildPairState<DataType>(self : SweepAndPrune<DataType>)
 	table_clear(self.ActivePairs)
 	table_clear(self.PairMasks)
+	table_clear(self.IdToPairs)
 	self.PairCount = 0
 
-	local RecordsArray : { Record<DataType> } = table_create(32) :: { Record<DataType> }
+	local RecordsArray : { Record<DataType> } = table_create(#self.Axes[1] // 2) :: { Record<DataType> }
 	local RecordCount : number = 0
 	for _, RecordData : Record<DataType> in self.Records do
 		RecordCount += 1
@@ -282,6 +324,7 @@ local function RebuildPairState<DataType>(self : SweepAndPrune<DataType>)
 			if Mask ~= 0 then
 				local PairKey : number = GeneratePairKey(RecordA.Id, RecordB.Id)
 				self.PairMasks[PairKey] = Mask
+				LinkPairKey(self, PairKey, RecordA.Id, RecordB.Id)
 				if Mask == FULL_OVERLAP_MASK then
 					self.ActivePairs[PairKey] = true
 					self.PairCount += 1
@@ -301,6 +344,7 @@ function SweepAndPrune.New<DataType>() : SweepAndPrune<DataType>
 	self.Records = {}
 	self.ActivePairs = {}
 	self.PairMasks = {}
+	self.IdToPairs = {}
 	self.NextId = 1
 	self.FreeIds = table_create(64) :: { number }
 	self.IdToRecord = {}
@@ -362,6 +406,7 @@ function SweepAndPrune:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
 
 	self.Records[Data] = NewRecord
 	self.IdToRecord[Id] = NewRecord
+	self.IdToPairs[Id] = {}
 
 	local TrackPairs : boolean = self.BatchDepth == 0 and not self.Dirty
 
@@ -423,11 +468,11 @@ function SweepAndPrune:Remove<DataType>(Data : DataType)
 	end
 
 	if self.BatchDepth == 0 and not self.Dirty then
-		local PairKeysToRemove : { number } = table_create(8) :: { number }
+		local PairSet : { [number] : boolean }? = self.IdToPairs[TargetRecord.Id]
+		local PairKeysToRemove : { number } = table_create(if PairSet == nil then 0 else 8) :: { number }
 		local RemoveCount : number = 0
-		for PairKey : number in self.PairMasks do
-			local IdA : number, IdB : number = DecodePairKey(PairKey)
-			if IdA == TargetRecord.Id or IdB == TargetRecord.Id then
+		if PairSet ~= nil then
+			for PairKey : number in PairSet do
 				RemoveCount += 1
 				PairKeysToRemove[RemoveCount] = PairKey
 			end
@@ -437,7 +482,9 @@ function SweepAndPrune:Remove<DataType>(Data : DataType)
 			local PairKey : number = PairKeysToRemove[Index]
 			local Mask : number? = self.PairMasks[PairKey]
 			if Mask ~= nil then
+				local IdA : number, IdB : number = DecodePairKey(PairKey)
 				self.PairMasks[PairKey] = nil
+				UnlinkPairKey(self, PairKey, IdA, IdB)
 				if Mask == FULL_OVERLAP_MASK then
 					self.ActivePairs[PairKey] = nil
 					self.PairCount -= 1
@@ -452,6 +499,7 @@ function SweepAndPrune:Remove<DataType>(Data : DataType)
 
 	self.Records[Data] = nil
 	self.IdToRecord[TargetRecord.Id] = nil
+	self.IdToPairs[TargetRecord.Id] = nil
 	self.FreeIds[#self.FreeIds + 1] = TargetRecord.Id
 end
 
@@ -522,6 +570,7 @@ function SweepAndPrune:Clear<DataType>()
 	table_clear(self.Records)
 	table_clear(self.ActivePairs)
 	table_clear(self.PairMasks)
+	table_clear(self.IdToPairs)
 	table_clear(self.IdToRecord)
 	table_clear(self.FreeIds)
 	self.NextId = 1

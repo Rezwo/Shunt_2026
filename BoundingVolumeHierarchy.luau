@@ -101,6 +101,22 @@ local function CreateBuildStack(Capacity : number) : { BuildStackEntry }
 	return Stack
 end
 
+type DepthStackEntry = {
+	Index : number,
+	Depth : number,
+}
+
+local function CreateDepthStack(Capacity : number) : { DepthStackEntry }
+	local Stack : { DepthStackEntry } = table_create(Capacity) :: { DepthStackEntry }
+	for Index : number = 1, Capacity do
+		Stack[Index] = {
+			Index = 0,
+			Depth = 0,
+		}
+	end
+	return Stack
+end
+
 local function CalculateSurfaceArea(Minimum : vector, Maximum : vector) : number
 	local Extent : vector = Maximum - Minimum
 	return 2.0 * (Extent.x * Extent.y + Extent.y * Extent.z + Extent.z * Extent.x)
@@ -1279,8 +1295,10 @@ function BoundingVolumeHierarchy.GetStatistics<DataType>(
 	local MaximumDepth : number = 0
 	local TotalLeafPrimitives : number = 0
 
-	type DepthStackEntry = { Index : number, Depth : number }
-	local DepthStack : { DepthStackEntry } = {{ Index = 1, Depth = 1 }}
+	local DepthStack : { DepthStackEntry } = CreateDepthStack(Hierarchy.NodeCount)
+	local RootEntry : DepthStackEntry = DepthStack[1]
+	RootEntry.Index = 1
+	RootEntry.Depth = 1
 	local StackPointer : number = 1
 
 	while StackPointer > 0 do
@@ -1296,9 +1314,13 @@ function BoundingVolumeHierarchy.GetStatistics<DataType>(
 			TotalLeafPrimitives += CurrentNode.PrimitiveCount
 		else
 			StackPointer += 1
-			DepthStack[StackPointer] = { Index = Entry.Index + 1, Depth = Entry.Depth + 1 }
+			local LeftEntry : DepthStackEntry = DepthStack[StackPointer]
+			LeftEntry.Index = Entry.Index + 1
+			LeftEntry.Depth = Entry.Depth + 1
 			StackPointer += 1
-			DepthStack[StackPointer] = { Index = Entry.Index + CurrentNode.RightChildOffset, Depth = Entry.Depth + 1 }
+			local RightEntry : DepthStackEntry = DepthStack[StackPointer]
+			RightEntry.Index = Entry.Index + CurrentNode.RightChildOffset
+			RightEntry.Depth = Entry.Depth + 1
 		end
 	end
 

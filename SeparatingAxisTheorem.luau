@@ -25,6 +25,7 @@ type Axis = {
 type Axes = { Axis }
 
 local EPSILON : number = 1e-10
+local EDGE_AXIS_EPSILON : number = 1e-6
 
 local SeparatingAxisTheorem = {}
 
@@ -88,7 +89,7 @@ function SeparatingAxisTheorem.TestBoxBoxFast(
 	local R20 : number = vector_dot(AZ, BX) local R21 : number = vector_dot(AZ, BY) local R22 : number = vector_dot(AZ, BZ)
 
 	local Scale : number = max(AHx, AHy, AHz, BHx, BHy, BHz, 1)
-	local E : number = max(1e-6, EPSILON * Scale)
+	local E : number = max(1e-8, EDGE_AXIS_EPSILON * Scale)
 	local A00 : number = abs(R00)+E local A01 : number = abs(R01)+E local A02 : number = abs(R02)+E
 	local A10 : number = abs(R10)+E local A11 : number = abs(R11)+E local A12 : number = abs(R12)+E
 	local A20 : number = abs(R20)+E local A21 : number = abs(R21)+E local A22 : number = abs(R22)+E
