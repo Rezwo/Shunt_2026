@@ -97,6 +97,34 @@ local function SweepAndPruneRegression()
 	Assert(UpdatedPairs[PairKey("B", "C")] == true, "degenerate span should overlap B after update")
 end
 
+local function SweepAndPruneBatchRegression()
+	local BroadPhase = Collision.SweepAndPrune.New()
+
+	local BoxA = Collision.Box.New(CFrame.new(0, 0, 0), Vector3.new(4, 4, 4))
+	local BoxB = Collision.Box.New(CFrame.new(4, 0, 0), Vector3.new(4, 4, 4))
+
+	BroadPhase:BeginBatch()
+	BroadPhase:Insert(BoxA, "A")
+	BroadPhase:Insert(BoxB, "B")
+	Assert(BroadPhase:GetPairCount() == 0, "batch inserts should defer pair rebuild")
+	BroadPhase:EndBatch()
+
+	Assert(BroadPhase:GetPairCount() == 1, "touching bounds should register after batch end")
+	local Pairs = CollectSweepPairs(BroadPhase:GetPairs())
+	Assert(Pairs[PairKey("A", "B")] == true, "expected A/B pair after batch end")
+
+	-- Nested batches should only rebuild at the final EndBatch.
+	BroadPhase:BeginBatch()
+	BroadPhase:BeginBatch()
+	BoxB:UpdateCoordinateFrame(CFrame.new(12, 0, 0))
+	BroadPhase:Update("B", BoxB)
+	Assert(BroadPhase:GetPairCount() == 1, "nested batch update should defer rebuild")
+	BroadPhase:EndBatch()
+	Assert(BroadPhase:GetPairCount() == 1, "rebuild should still be deferred until final EndBatch")
+	BroadPhase:EndBatch()
+	Assert(BroadPhase:GetPairCount() == 0, "after moving apart, final batch end should rebuild to zero pairs")
+end
+
 local function SpatialHashGridRegression()
 	local Grid = Collision.SpatialHashGrid.New(5)
 
@@ -284,6 +312,7 @@ local function ConvexSolverCompatibilityRegression()
 	local SphereA = Collision.Shape.Sphere(CFrame.new(0, 0, 0), 2)
 	local SphereB = Collision.Shape.Sphere(CFrame.new(1, 0, 0), 2)
 
+	Assert(Collision.Convex == Collision.ConvexSolver, "Convex export should alias ConvexSolver")
 	Assert(Collision.ConvexSolver == Collision.GJK, "legacy GJK export should alias ConvexSolver")
 	Assert(
 		Collision.TestConvexShapes(SphereA, SphereB) == Collision.TestConvexShapesWithGJK(SphereA, SphereB),
@@ -293,6 +322,47 @@ local function ConvexSolverCompatibilityRegression()
 		Collision.TestConvexShapesResult(SphereA, SphereB).Hit == Collision.TestConvexShapesWithGJKResult(SphereA, SphereB).Hit,
 		"legacy convex manifold alias should match the primary API"
 	)
+end
+
+local function ConvexSolverDegenerateManifoldRegression()
+	-- This constructs a fully degenerate "shape" where all support points are identical, which forces
+	-- EPA's simplex expansion to fail. We should still return a sane manifold (not silent zeros).
+	local P : vector = vector.create(1, 2, 3)
+
+	local function SupportA(_ : vector) : vector
+		return P
+	end
+
+	local function SupportB(_ : vector) : vector
+		return P
+	end
+
+	local Hit : boolean, Manifold : any = Collision.ConvexSolver.TestWithManifold(SupportA, SupportB)
+	Assert(Hit and Manifold ~= nil, "degenerate manifold regression should report a hit")
+	Assert(Manifold.Depth >= 0, "degenerate manifold depth must be non-negative")
+
+	local CA : vector = Manifold.ContactA
+	local CB : vector = Manifold.ContactB
+	Assert(CA.x == P.x and CA.y == P.y and CA.z == P.z, "degenerate manifold ContactA should come from witness points")
+	Assert(CB.x == P.x and CB.y == P.y and CB.z == P.z, "degenerate manifold ContactB should come from witness points")
+end
+
+local function ConvexSolverDistanceRegression()
+	local SphereA = Collision.Shape.Sphere(CFrame.new(0, 0, 0), 1)
+	local SphereB = Collision.Shape.Sphere(CFrame.new(5, 0, 0), 1)
+
+	local Hit : boolean, Distance : number, Normal : any, ClosestA : any, ClosestB : any =
+		Collision.ConvexSolver.DistancePrimitives("Sphere", SphereA, "Sphere", SphereB)
+
+	Assert(not Hit, "distance query should report non-intersection")
+	Assert(math.abs(Distance - 3) < 1e-3, `expected sphere-sphere distance ~3, got {Distance}`)
+	Assert(Normal ~= nil and math.abs(Normal.x * Normal.x + Normal.y * Normal.y + Normal.z * Normal.z - 1) < 1e-3, "distance normal must be unit length")
+	Assert(ClosestA ~= nil and ClosestB ~= nil, "distance query must return closest points")
+
+	-- Intersecting case should return Hit=true and distance=0.
+	local SphereC = Collision.Shape.Sphere(CFrame.new(0.5, 0, 0), 1)
+	local Hit2 : boolean, Distance2 : number = Collision.ConvexSolver.DistancePrimitives("Sphere", SphereA, "Sphere", SphereC)
+	Assert(Hit2 and Distance2 == 0, "intersecting distance query should return (true, 0)")
 end
 
 local function RandomizedConvexParityRegression()
@@ -350,10 +420,13 @@ end
 
 local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "SweepAndPruneRegression", Run = SweepAndPruneRegression },
+	{ Name = "SweepAndPruneBatchRegression", Run = SweepAndPruneBatchRegression },
 	{ Name = "SpatialHashGridRegression", Run = SpatialHashGridRegression },
 	{ Name = "BoundingVolumeHierarchyAgreement", Run = BoundingVolumeHierarchyAgreement },
 	{ Name = "GenericShapeResultRegression", Run = GenericShapeResultRegression },
 	{ Name = "ConvexSolverCompatibilityRegression", Run = ConvexSolverCompatibilityRegression },
+	{ Name = "ConvexSolverDegenerateManifoldRegression", Run = ConvexSolverDegenerateManifoldRegression },
+	{ Name = "ConvexSolverDistanceRegression", Run = ConvexSolverDistanceRegression },
 	{ Name = "RaycastDegenerateDirectionRegression", Run = RaycastDegenerateDirectionRegression },
 	{ Name = "RandomizedSweepBroadPhaseRegression", Run = RandomizedSweepBroadPhaseRegression },
 	{ Name = "RandomizedConvexParityRegression", Run = RandomizedConvexParityRegression },

@@ -36,9 +36,14 @@ export type SweepAndPruneData<DataType> = {
 	IdToRecord : { [number] : Record<DataType> },
 	PairCount : number,
 	ActiveIds : { [number] : boolean },
+	BatchDepth : number,
+	Dirty : boolean,
 }
 
 export type SweepAndPrune<DataType> = SweepAndPruneData<DataType> & {
+	BeginBatch : (self : SweepAndPrune<DataType>) -> (),
+	EndBatch : (self : SweepAndPrune<DataType>) -> (),
+	Rebuild : (self : SweepAndPrune<DataType>) -> (),
 	Insert : (self : SweepAndPrune<DataType>, SourceBox : Box.Box, Data : DataType) -> (),
 	Remove : (self : SweepAndPrune<DataType>, Data : DataType) -> (),
 	Update : (self : SweepAndPrune<DataType>, Data : DataType, NewBox : Box.Box) -> (),
@@ -50,6 +55,9 @@ export type SweepAndPrune<DataType> = SweepAndPruneData<DataType> & {
 type SweepAndPruneImplementation = {
 	__index : SweepAndPruneImplementation,
 	New : <DataType>() -> SweepAndPrune<DataType>,
+	BeginBatch : <DataType>(self : SweepAndPrune<DataType>) -> (),
+	EndBatch : <DataType>(self : SweepAndPrune<DataType>) -> (),
+	Rebuild : <DataType>(self : SweepAndPrune<DataType>) -> (),
 	Insert : <DataType>(self : SweepAndPrune<DataType>, SourceBox : Box.Box, Data : DataType) -> (),
 	Remove : <DataType>(self : SweepAndPrune<DataType>, Data : DataType) -> (),
 	Update : <DataType>(self : SweepAndPrune<DataType>, Data : DataType, NewBox : Box.Box) -> (),
@@ -173,6 +181,10 @@ local function RebuildPairs<DataType>(self : SweepAndPrune<DataType>)
 	self.PairCount = PairCount
 end
 
+local function MarkDirtyAndMaybeRebuild<DataType>(self : SweepAndPrune<DataType>)
+	self.Dirty = true
+end
+
 function SweepAndPrune.New<DataType>() : SweepAndPrune<DataType>
 	local self = setmetatable({}, SweepAndPrune) :: any
 	self.Axes = { {}, {}, {} }
@@ -183,7 +195,29 @@ function SweepAndPrune.New<DataType>() : SweepAndPrune<DataType>
 	self.IdToRecord = {}
 	self.PairCount = 0
 	self.ActiveIds = {}
+	self.BatchDepth = 0
+	self.Dirty = false
 	return self
+end
+
+function SweepAndPrune:BeginBatch<DataType>()
+	self.BatchDepth += 1
+end
+
+function SweepAndPrune:EndBatch<DataType>()
+	assert(self.BatchDepth > 0, "EndBatch called without a matching BeginBatch")
+	local NewDepth : number = self.BatchDepth - 1
+	self.BatchDepth = NewDepth
+
+	if NewDepth == 0 and self.Dirty then
+		self.Dirty = false
+		RebuildPairs(self)
+	end
+end
+
+function SweepAndPrune:Rebuild<DataType>()
+	self.Dirty = false
+	RebuildPairs(self)
 end
 
 function SweepAndPrune:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
@@ -249,7 +283,7 @@ function SweepAndPrune:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
 	self.Records[Data] = NewRecord
 	self.IdToRecord[Id] = NewRecord
 
-	RebuildPairs(self)
+	MarkDirtyAndMaybeRebuild(self)
 end
 
 function SweepAndPrune:Remove<DataType>(Data : DataType)
@@ -278,7 +312,7 @@ function SweepAndPrune:Remove<DataType>(Data : DataType)
 	self.IdToRecord[TargetRecord.Id] = nil
 	self.FreeIds[#self.FreeIds + 1] = TargetRecord.Id
 
-	RebuildPairs(self)
+	MarkDirtyAndMaybeRebuild(self)
 end
 
 function SweepAndPrune:Update<DataType>(Data : DataType, NewBox : Box.Box)
@@ -299,10 +333,15 @@ function SweepAndPrune:Update<DataType>(Data : DataType, NewBox : Box.Box)
 		AdjustEndpointPosition(Endpoints, TargetRecord.MaxEndpoints[Axis])
 	end
 
-	RebuildPairs(self)
+	MarkDirtyAndMaybeRebuild(self)
 end
 
 function SweepAndPrune:GetPairs<DataType>() : { { DataType } }
+	if self.Dirty and self.BatchDepth == 0 then
+		self.Dirty = false
+		RebuildPairs(self)
+	end
+
 	local Results : { { DataType } } = table_create(self.PairCount) :: { { DataType } }
 	local ResultCount : number = 0
 
@@ -330,9 +369,16 @@ function SweepAndPrune:Clear<DataType>()
 	table_clear(self.FreeIds)
 	self.NextId = 1
 	self.PairCount = 0
+	self.BatchDepth = 0
+	self.Dirty = false
 end
 
 function SweepAndPrune:GetPairCount<DataType>() : number
+	if self.Dirty and self.BatchDepth == 0 then
+		self.Dirty = false
+		RebuildPairs(self)
+	end
+
 	return self.PairCount
 end
 

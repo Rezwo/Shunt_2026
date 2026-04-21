@@ -214,6 +214,7 @@ Collision.CollisionResult = CollisionResult
 Collision.PriorityQueue = PriorityQueue
 Collision.SweepAndPrune = SweepAndPrune
 Collision.ConvexSolver = ConvexSolver
+Collision.Convex = ConvexSolver
 Collision.GJK = ConvexSolver
 Collision.Debug = Debug
 Collision.GetConvexSupportFunction = GetConvexSupportFunctionForShape
@@ -955,16 +956,27 @@ function Collision.QueryBoundingVolumeHierarchyWithCylinder<DataType>(
 	Hierarchy : BoundingVolumeHierarchy<DataType>,
 	QueryCylinder : Cylinder
 ) : { DataType }
-	local PointA : Vector3 = QueryCylinder.PointA
-	local PointB : Vector3 = QueryCylinder.PointB
+	-- Tighter AABB for an oriented cylinder:
+	-- extent_i = |u_i| * halfHeight + radius * sqrt(1 - u_i^2)
+	local Center : Vector3 = QueryCylinder.Position
+	local Axis : Vector3 = QueryCylinder.AxisDirection
+	local HalfHeight : number = QueryCylinder.Height * 0.5
 	local Radius : number = QueryCylinder.Radius
 
-	local MinX : number = min(PointA.X, PointB.X) - Radius
-	local MinY : number = min(PointA.Y, PointB.Y) - Radius
-	local MinZ : number = min(PointA.Z, PointB.Z) - Radius
-	local MaxX : number = max(PointA.X, PointB.X) + Radius
-	local MaxY : number = max(PointA.Y, PointB.Y) + Radius
-	local MaxZ : number = max(PointA.Z, PointB.Z) + Radius
+	local UX : number = Axis.X
+	local UY : number = Axis.Y
+	local UZ : number = Axis.Z
+
+	local ExtX : number = abs(UX) * HalfHeight + Radius * sqrt(max(0, 1 - UX * UX))
+	local ExtY : number = abs(UY) * HalfHeight + Radius * sqrt(max(0, 1 - UY * UY))
+	local ExtZ : number = abs(UZ) * HalfHeight + Radius * sqrt(max(0, 1 - UZ * UZ))
+
+	local MinX : number = Center.X - ExtX
+	local MinY : number = Center.Y - ExtY
+	local MinZ : number = Center.Z - ExtZ
+	local MaxX : number = Center.X + ExtX
+	local MaxY : number = Center.Y + ExtY
+	local MaxZ : number = Center.Z + ExtZ
 
 	local Minimum : vector = vector_create(MinX, MinY, MinZ)
 	local Maximum : vector = vector_create(MaxX, MaxY, MaxZ)

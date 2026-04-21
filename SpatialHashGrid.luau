@@ -6,7 +6,6 @@ local Box = require(script.Parent.Box)
 local SeparatingAxisTheorem = require(script.Parent.SeparatingAxisTheorem)
 
 local table_create = table.create
-local table_insert : <T>(t: { T }, v: T) -> () = table.insert
 local table_clear : <T>(t: { T }) -> () = table.clear
 
 type CellEntry<DataType> = {
@@ -115,7 +114,7 @@ local function InsertRecordIntoCells<DataType>(self : SpatialHashGrid<DataType>,
 					Layer[CellZ] = { Entry }
 					self.CellCount += 1
 				else
-					table_insert(Cell, Entry)
+					Cell[#Cell + 1] = Entry
 				end
 			end
 		end
@@ -339,6 +338,7 @@ function SpatialHashGrid:QueryBroad<DataType>(QueryBox : Box.Box) : { DataType }
 	local MaxCZ : number = Maximum.Z // CellSize
 
 	local Results : { DataType } = table_create(32) :: { DataType }
+	local ResultCount : number = 0
 	local Seen = self.SeenScratch
 	local Visited = self.VisitedScratch
 	local VisitedCount : number = 0
@@ -365,7 +365,8 @@ function SpatialHashGrid:QueryBroad<DataType>(QueryBox : Box.Box) : { DataType }
 							Seen[Entry.Data] = true
 							VisitedCount += 1
 							Visited[VisitedCount] = Entry.Data
-							Results[#Results + 1] = Entry.Data
+							ResultCount += 1
+							Results[ResultCount] = Entry.Data
 						end
 					end
 				end
@@ -392,6 +393,7 @@ function SpatialHashGrid:Query<DataType>(QueryBox : Box.Box) : { DataType }
 	local MaxCZ : number = Maximum.Z // CellSize
 
 	local Results : { DataType } = table_create(32) :: { DataType }
+	local ResultCount : number = 0
 	local Seen = self.SeenScratch
 	local Visited = self.VisitedScratch
 	local VisitedCount : number = 0
@@ -432,7 +434,8 @@ function SpatialHashGrid:Query<DataType>(QueryBox : Box.Box) : { DataType }
 								and QueryMaxY >= OtherMin.Y and QueryMinY <= OtherMax.Y
 								and QueryMaxZ >= OtherMin.Z and QueryMinZ <= OtherMax.Z
 							then
-								Results[#Results + 1] = Entry.Data
+								ResultCount += 1
+								Results[ResultCount] = Entry.Data
 							end
 						end
 					end
@@ -460,6 +463,7 @@ function SpatialHashGrid:QueryExact<DataType>(QueryBox : Box.Box) : { DataType }
 	local MaxCZ : number = Maximum.Z // CellSize
 
 	local Results : { DataType } = table_create(32) :: { DataType }
+	local ResultCount : number = 0
 	local Seen = self.SeenScratch
 	local Visited = self.VisitedScratch
 	local VisitedCount : number = 0
@@ -520,7 +524,8 @@ function SpatialHashGrid:QueryExact<DataType>(QueryBox : Box.Box) : { DataType }
 										QueryHalf.X, QueryHalf.Y, QueryHalf.Z,
 										Offset.x, Offset.y, Offset.z
 									) then
-										Results[#Results + 1] = Entry.Data
+										ResultCount += 1
+										Results[ResultCount] = Entry.Data
 									end
 								end
 							end

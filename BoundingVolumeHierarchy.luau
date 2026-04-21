@@ -44,6 +44,9 @@ export type BoundingVolumeHierarchy<DataType> = {
 	NodeCount : number,
 	LeafCount : number,
 	TraversalStack : { number },
+	SphereTraversalStack : { number },
+	PointTraversalStack : { number },
+	RaycastTraversalStack : { number },
 	RaycastAllTraversalStack : { number },
 	ExactQueryStack : { number },
 	SubtreeCount : { number },
@@ -228,6 +231,9 @@ function BoundingVolumeHierarchy.Build<DataType>(
 			NodeCount = 0,
 			LeafCount = 0,
 			TraversalStack = table_create(0) :: { number },
+			SphereTraversalStack = table_create(0) :: { number },
+			PointTraversalStack = table_create(0) :: { number },
+			RaycastTraversalStack = table_create(0) :: { number },
 			RaycastAllTraversalStack = table_create(0) :: { number },
 			ExactQueryStack = table_create(0) :: { number },
 			SubtreeCount = table_create(0) :: { number },
@@ -441,6 +447,9 @@ function BoundingVolumeHierarchy.Build<DataType>(
 		NodeCount = NodeCount,
 		LeafCount = LeafCount,
 		TraversalStack = table_create(64) :: { number },
+		SphereTraversalStack = table_create(64) :: { number },
+		PointTraversalStack = table_create(64) :: { number },
+		RaycastTraversalStack = table_create(64) :: { number },
 		RaycastAllTraversalStack = table_create(64) :: { number },
 		ExactQueryStack = table_create(64) :: { number },
 		SubtreeCount = table_create(NodeCount) :: { number },
@@ -518,7 +527,7 @@ function BoundingVolumeHierarchy.QuerySphere<DataType>(
 	local RadiusSquared : number = Radius * Radius
 
 	local StackPointer : number = 1
-	local TraversalStack : { number } = Hierarchy.TraversalStack
+	local TraversalStack : { number } = Hierarchy.SphereTraversalStack
 	TraversalStack[1] = 1
 
 	while StackPointer > 0 do
@@ -579,7 +588,7 @@ function BoundingVolumeHierarchy.QueryPoint<DataType>(
 	local Primitives : { Primitive<DataType> } = Hierarchy.Primitives
 
 	local StackPointer : number = 1
-	local TraversalStack : { number } = Hierarchy.TraversalStack
+	local TraversalStack : { number } = Hierarchy.PointTraversalStack
 	TraversalStack[1] = 1
 
 	while StackPointer > 0 do
@@ -645,7 +654,7 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 	local HitDistance : number = 0
 
 	local StackPointer : number = 1
-	local TraversalStack : { number } = Hierarchy.TraversalStack
+	local TraversalStack : { number } = Hierarchy.RaycastTraversalStack
 	TraversalStack[1] = 1
 
 	while StackPointer > 0 do
@@ -901,6 +910,7 @@ end
 local function SwapLeafData(NodesArray : { Node }, IndexA : number, IndexB : number)
 	local NA : Node = NodesArray[IndexA]
 	local NB : Node = NodesArray[IndexB]
+	assert(NA.RightChildOffset == 0 and NB.RightChildOffset == 0, "SwapLeafData only supports leaf nodes")
 	NA.BoundingBoxMinimum, NB.BoundingBoxMinimum = NB.BoundingBoxMinimum, NA.BoundingBoxMinimum
 	NA.BoundingBoxMaximum, NB.BoundingBoxMaximum = NB.BoundingBoxMaximum, NA.BoundingBoxMaximum
 	NA.StartIndex, NB.StartIndex = NB.StartIndex, NA.StartIndex
@@ -954,13 +964,13 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 			continue
 		end
 
-		local InvPSA : number = 1.0 / PSA
 		local LSA : number = CalculateSurfaceArea(L.BoundingBoxMinimum, L.BoundingBoxMaximum)
 		local RSA : number = CalculateSurfaceArea(R.BoundingBoxMinimum, R.BoundingBoxMaximum)
 		local LC : number = SubtreeCount[LI]
 		local RC : number = SubtreeCount[RI]
 
-		local BestCost : number = TRAVERSAL_COST + (LSA * InvPSA) * LC + (RSA * InvPSA) * RC
+		-- Use absolute SAH cost so rotations that change the parent's surface area are compared consistently.
+		local BestCost : number = TRAVERSAL_COST * PSA + LSA * LC + RSA * RC
 		local BestRotation : number = 0
 
 		local LIsInternal : boolean = L.PrimitiveCount == 0
@@ -997,7 +1007,7 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 				local RLSA : number = CalculateSurfaceArea(RL.BoundingBoxMinimum, RL.BoundingBoxMaximum)
 				local RNewSA : number = CalculateSurfaceArea(RNewMin, RNewMax)
 				local NewRC : number = LC + SubtreeCount[RRI]
-				local Cost : number = TRAVERSAL_COST + (RLSA / NNewSA) * RL.PrimitiveCount + (RNewSA / NNewSA) * NewRC
+				local Cost : number = TRAVERSAL_COST * NNewSA + RLSA * SubtreeCount[RLI] + RNewSA * NewRC
 				if Cost < BestCost then
 					BestCost = Cost
 					BestRotation = 1
@@ -1022,7 +1032,7 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 				local RRSA : number = CalculateSurfaceArea(RR.BoundingBoxMinimum, RR.BoundingBoxMaximum)
 				local RNewSA : number = CalculateSurfaceArea(RNewMin, RNewMax)
 				local NewRC : number = SubtreeCount[RLI] + LC
-				local Cost : number = TRAVERSAL_COST + (RRSA / NNewSA) * RR.PrimitiveCount + (RNewSA / NNewSA) * NewRC
+				local Cost : number = TRAVERSAL_COST * NNewSA + RRSA * SubtreeCount[RRI] + RNewSA * NewRC
 				if Cost < BestCost then
 					BestCost = Cost
 					BestRotation = 2
@@ -1047,7 +1057,7 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 				local LLSA : number = CalculateSurfaceArea(LL.BoundingBoxMinimum, LL.BoundingBoxMaximum)
 				local LNewSA : number = CalculateSurfaceArea(LNewMin, LNewMax)
 				local NewLC : number = RC + SubtreeCount[LRI]
-				local Cost : number = TRAVERSAL_COST + (LNewSA / NNewSA) * NewLC + (LLSA / NNewSA) * LL.PrimitiveCount
+				local Cost : number = TRAVERSAL_COST * NNewSA + LNewSA * NewLC + LLSA * SubtreeCount[LLI]
 				if Cost < BestCost then
 					BestCost = Cost
 					BestRotation = 3
@@ -1072,7 +1082,7 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 				local LRSA : number = CalculateSurfaceArea(LR.BoundingBoxMinimum, LR.BoundingBoxMaximum)
 				local LNewSA : number = CalculateSurfaceArea(LNewMin, LNewMax)
 				local NewLC : number = SubtreeCount[LLI] + RC
-				local Cost : number = TRAVERSAL_COST + (LNewSA / NNewSA) * NewLC + (LRSA / NNewSA) * LR.PrimitiveCount
+				local Cost : number = TRAVERSAL_COST * NNewSA + LNewSA * NewLC + LRSA * SubtreeCount[LRI]
 				if Cost < BestCost then
 					BestCost = Cost
 					BestRotation = 4
@@ -1101,9 +1111,9 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 			if NNewSA > EPSILON then
 				local LNewSA : number = CalculateSurfaceArea(LNewMin, LNewMax)
 				local RNewSA : number = CalculateSurfaceArea(RNewMin, RNewMax)
-				local NewLC : number = RL.PrimitiveCount + SubtreeCount[LRI]
-				local NewRC : number = LL.PrimitiveCount + SubtreeCount[RRI]
-				local Cost : number = TRAVERSAL_COST + (LNewSA / NNewSA) * NewLC + (RNewSA / NNewSA) * NewRC
+				local NewLC : number = SubtreeCount[RLI] + SubtreeCount[LRI]
+				local NewRC : number = SubtreeCount[LLI] + SubtreeCount[RRI]
+				local Cost : number = TRAVERSAL_COST * NNewSA + LNewSA * NewLC + RNewSA * NewRC
 				if Cost < BestCost then
 					BestCost = Cost
 					BestRotation = 6
@@ -1130,9 +1140,9 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 			if NNewSA > EPSILON then
 				local LNewSA : number = CalculateSurfaceArea(LNewMin, LNewMax)
 				local RNewSA : number = CalculateSurfaceArea(RNewMin, RNewMax)
-				local NewLC : number = SubtreeCount[LLI] + RR.PrimitiveCount
-				local NewRC : number = SubtreeCount[RLI] + LR.PrimitiveCount
-				local Cost : number = TRAVERSAL_COST + (LNewSA / NNewSA) * NewLC + (RNewSA / NNewSA) * NewRC
+				local NewLC : number = SubtreeCount[LLI] + SubtreeCount[RRI]
+				local NewRC : number = SubtreeCount[RLI] + SubtreeCount[LRI]
+				local Cost : number = TRAVERSAL_COST * NNewSA + LNewSA * NewLC + RNewSA * NewRC
 				if Cost < BestCost then
 					BestCost = Cost
 					BestRotation = 7

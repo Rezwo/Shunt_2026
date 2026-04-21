@@ -6,7 +6,6 @@ local abs : (number) -> number = math.abs
 local huge : number = math.huge
 
 local table_create = table.create
-local table_clear : <T>(t: { T }) -> () = table.clear
 
 local vector_dot : (vector, vector) -> number = vector.dot
 local vector_cross : (vector, vector) -> vector = vector.cross
@@ -118,6 +117,25 @@ local function AnyPerpendicular(Direction : vector) : vector
 		Perpendicular = vector_cross(Direction, vector_create(0, 0, 1))
 	end
 	return Perpendicular
+end
+
+local function GetPrimitiveCenter(Kind : PrimitiveKind, P : Primitive) : vector
+	if Kind == "Box" then
+		return (P :: BoxPrimitive).PositionVec
+	elseif Kind == "Sphere" then
+		local S : SpherePrimitive = P :: SpherePrimitive
+		return S.PositionVec or ToNativeVector(S.Position)
+	elseif Kind == "Capsule" then
+		local C : CapsulePrimitive = P :: CapsulePrimitive
+		local A : vector = C.PointAVec or ToNativeVector(C.PointA)
+		local B : vector = C.PointBVec or ToNativeVector(C.PointB)
+		return (A + B) * 0.5
+	else
+		local C : CylinderPrimitive = P :: CylinderPrimitive
+		local A : vector = C.PointAVec or ToNativeVector(C.PointA)
+		local B : vector = C.PointBVec or ToNativeVector(C.PointB)
+		return (A + B) * 0.5
+	end
 end
 
 local function GetPointAVector(PrimitiveData : CapsulePrimitive | CylinderPrimitive) : vector
@@ -410,7 +428,7 @@ local function ExpandSimplexToTetrahedron(
 	return true
 end
 
-local function MakeFace(Polytope : { SupportPoint }, I1 : number, I2 : number, I3 : number) : Face?
+local function MakeFaceInto(Polytope : { SupportPoint }, I1 : number, I2 : number, I3 : number, Out : Face) : Face?
 	local A : SupportPoint = Polytope[I1]
 	local B : SupportPoint = Polytope[I2]
 	local C : SupportPoint = Polytope[I3]
@@ -433,26 +451,72 @@ local function MakeFace(Polytope : { SupportPoint }, I1 : number, I2 : number, I
 		I2, I3 = I3, I2
 	end
 
-	return {
-		I1 = I1,
-		I2 = I2,
-		I3 = I3,
-		Normal = Normal,
-		Distance = Distance,
-	}
+	Out.I1 = I1
+	Out.I2 = I2
+	Out.I3 = I3
+	Out.Normal = Normal
+	Out.Distance = Distance
+	return Out
 end
 
-local function AddUniqueEdge(Edges : { Edge }, Start : number, Finish : number)
+local function MakeFace(Polytope : { SupportPoint }, I1 : number, I2 : number, I3 : number) : Face?
+	local Out : Face = {} :: any
+	return MakeFaceInto(Polytope, I1, I2, I3, Out)
+end
+
+local function AcquireEdge(EdgePool : { Edge }) : Edge
+	local PoolCount : number = #EdgePool
+	local Existing : Edge? = EdgePool[PoolCount]
+	if Existing then
+		EdgePool[PoolCount] = nil :: any
+		return Existing
+	end
+
+	return { Start = 0, Finish = 0 }
+end
+
+local function ReleaseEdge(EdgePool : { Edge }, EdgeData : Edge)
+	EdgePool[#EdgePool + 1] = EdgeData
+end
+
+local function AcquireFace(FacePool : { Face }) : Face
+	local PoolCount : number = #FacePool
+	local Existing : Face? = FacePool[PoolCount]
+	if Existing then
+		FacePool[PoolCount] = nil :: any
+		return Existing
+	end
+
+	return {} :: any
+end
+
+local function ReleaseFace(FacePool : { Face }, FaceData : Face)
+	FacePool[#FacePool + 1] = FaceData
+end
+
+local function ClearEdges(Edges : { Edge }, EdgePool : { Edge })
+	for Index : number = #Edges, 1, -1 do
+		EdgePool[#EdgePool + 1] = Edges[Index]
+		Edges[Index] = nil :: any
+	end
+end
+
+local function AddUniqueEdge(Edges : { Edge }, Start : number, Finish : number, EdgePool : { Edge })
 	for EdgeIndex : number = #Edges, 1, -1 do
 		local Existing : Edge = Edges[EdgeIndex]
 		if Existing.Start == Finish and Existing.Finish == Start then
-			Edges[EdgeIndex] = Edges[#Edges]
-			Edges[#Edges] = nil :: any
+			local Last : number = #Edges
+			ReleaseEdge(EdgePool, Existing)
+			Edges[EdgeIndex] = Edges[Last]
+			Edges[Last] = nil :: any
 			return
 		end
 	end
 
-	Edges[#Edges + 1] = { Start = Start, Finish = Finish }
+	local NewEdge : Edge = AcquireEdge(EdgePool)
+	NewEdge.Start = Start
+	NewEdge.Finish = Finish
+	Edges[#Edges + 1] = NewEdge
 end
 
 local function ComputeBarycentricCoordinates(
@@ -531,6 +595,12 @@ local function IntersectsInternal(
 	KindB : PrimitiveKind?
 ) : (boolean, { SupportPoint })
 	local InitialDirection : vector = vector_create(1, 0, 0)
+	if Mode == SUPPORT_MODE_PRIMITIVES and KindA ~= nil and KindB ~= nil then
+		InitialDirection = GetPrimitiveCenter(KindB, B :: Primitive) - GetPrimitiveCenter(KindA, A :: Primitive)
+		if IsNearZero(InitialDirection) then
+			InitialDirection = vector_create(1, 0, 0)
+		end
+	end
 	local FirstSupport : SupportPoint = SupportDispatch(Mode, A, B, InitialDirection, KindA, KindB)
 	local Simplex : { SupportPoint } = { FirstSupport }
 
@@ -564,6 +634,235 @@ local function IntersectsInternal(
 	return false, Simplex
 end
 
+local function FallbackManifoldFromSimplex(Simplex : { SupportPoint }) : ManifoldResult
+	local Count : number = #Simplex
+	if Count == 0 then
+		return {
+			Depth = 0,
+			Normal = vector_create(0, 1, 0),
+			ContactA = vector_create(0, 0, 0),
+			ContactB = vector_create(0, 0, 0),
+		}
+	end
+
+	if Count == 1 then
+		local P : SupportPoint = Simplex[1]
+		local Depth : number = vector_magnitude(P.Point)
+		local Normal : vector = if Depth > EPSILON then (P.Point / Depth) else vector_create(0, 1, 0)
+		return {
+			Depth = Depth,
+			Normal = Normal,
+			ContactA = P.PointA,
+			ContactB = P.PointB,
+		}
+	end
+
+	if Count == 2 then
+		local A : SupportPoint = Simplex[1]
+		local B : SupportPoint = Simplex[2]
+		local AB : vector = B.Point - A.Point
+		local Den : number = vector_dot(AB, AB)
+
+		local T : number = 0
+		if Den > EPSILON then
+			T = -vector_dot(A.Point, AB) / Den
+			if T < 0 then
+				T = 0
+			elseif T > 1 then
+				T = 1
+			end
+		end
+
+		local Closest : vector = A.Point + AB * T
+		local Depth : number = vector_magnitude(Closest)
+		local Normal : vector
+		if Depth > EPSILON then
+			Normal = Closest / Depth
+		else
+			Depth = 0
+			Normal = AnyPerpendicular(AB)
+			local NLen : number = vector_magnitude(Normal)
+			if NLen > EPSILON then
+				Normal = Normal / NLen
+			else
+				Normal = vector_create(0, 1, 0)
+			end
+		end
+
+		local U : number = 1 - T
+		local ContactA : vector = A.PointA * U + B.PointA * T
+		local ContactB : vector = A.PointB * U + B.PointB * T
+
+		return {
+			Depth = Depth,
+			Normal = Normal,
+			ContactA = ContactA,
+			ContactB = ContactB,
+		}
+	end
+
+	local BestFace : Face? = nil
+	if Count == 3 then
+		BestFace = MakeFace(Simplex, 1, 2, 3)
+	else
+		local FaceA : Face? = MakeFace(Simplex, 1, 2, 3)
+		local FaceB : Face? = MakeFace(Simplex, 1, 4, 2)
+		local FaceC : Face? = MakeFace(Simplex, 1, 3, 4)
+		local FaceD : Face? = MakeFace(Simplex, 2, 4, 3)
+		if FaceA then BestFace = FaceA end
+		if FaceB and (BestFace == nil or FaceB.Distance < BestFace.Distance) then BestFace = FaceB end
+		if FaceC and (BestFace == nil or FaceC.Distance < BestFace.Distance) then BestFace = FaceC end
+		if FaceD and (BestFace == nil or FaceD.Distance < BestFace.Distance) then BestFace = FaceD end
+	end
+
+	if BestFace == nil then
+		-- Simplex is degenerate (coplanar/collinear). Fall back to the segment case.
+		return FallbackManifoldFromSimplex({ Simplex[1], Simplex[2] })
+	end
+
+	local ContactA : vector, ContactB : vector = ComputeFaceContacts(Simplex, BestFace)
+	return {
+		Depth = BestFace.Distance,
+		Normal = BestFace.Normal,
+		ContactA = ContactA,
+		ContactB = ContactB,
+	}
+end
+
+local function ClosestWitnessPointsOnSegmentToOrigin(A : SupportPoint, B : SupportPoint) : (vector, vector, number)
+	local AB : vector = B.Point - A.Point
+	local Den : number = vector_dot(AB, AB)
+
+	local T : number = 0
+	if Den > EPSILON then
+		T = -vector_dot(A.Point, AB) / Den
+		if T < 0 then
+			T = 0
+		elseif T > 1 then
+			T = 1
+		end
+	end
+
+	local U : number = 1 - T
+	local ClosestA : vector = A.PointA * U + B.PointA * T
+	local ClosestB : vector = A.PointB * U + B.PointB * T
+	local Delta : vector = ClosestA - ClosestB
+	return ClosestA, ClosestB, vector_magnitude(Delta)
+end
+
+local function ClosestBarycentricOnTriangleToOrigin(A : vector, B : vector, C : vector) : (number, number, number)
+	-- Real-Time Collision Detection (Christer Ericson) closest-point-on-triangle (for P=origin).
+	local AB : vector = B - A
+	local AC : vector = C - A
+	local AO : vector = -A
+	local D1 : number = vector_dot(AB, AO)
+	local D2 : number = vector_dot(AC, AO)
+	if D1 <= 0 and D2 <= 0 then
+		return 1, 0, 0
+	end
+
+	local BO : vector = -B
+	local D3 : number = vector_dot(AB, BO)
+	local D4 : number = vector_dot(AC, BO)
+	if D3 >= 0 and D4 <= D3 then
+		return 0, 1, 0
+	end
+
+	local VC : number = D1 * D4 - D3 * D2
+	if VC <= 0 and D1 >= 0 and D3 <= 0 then
+		local V : number = if (D1 - D3) == 0 then 0 else D1 / (D1 - D3)
+		return 1 - V, V, 0
+	end
+
+	local CO : vector = -C
+	local D5 : number = vector_dot(AB, CO)
+	local D6 : number = vector_dot(AC, CO)
+	if D6 >= 0 and D5 <= D6 then
+		return 0, 0, 1
+	end
+
+	local VB : number = D5 * D2 - D1 * D6
+	if VB <= 0 and D2 >= 0 and D6 <= 0 then
+		local W : number = if (D2 - D6) == 0 then 0 else D2 / (D2 - D6)
+		return 1 - W, 0, W
+	end
+
+	local VA : number = D3 * D6 - D5 * D4
+	local D43 : number = D4 - D3
+	local D56 : number = D5 - D6
+	if VA <= 0 and D43 >= 0 and D56 >= 0 then
+		local W : number = if (D43 + D56) == 0 then 0 else D43 / (D43 + D56)
+		return 0, 1 - W, W
+	end
+
+	local Den : number = VA + VB + VC
+	if abs(Den) <= EPSILON then
+		return 1 / 3, 1 / 3, 1 / 3
+	end
+
+	local V : number = VB / Den
+	local W : number = VC / Den
+	local U : number = 1 - V - W
+	return U, V, W
+end
+
+local function ClosestWitnessPointsOnTriangleToOrigin(A : SupportPoint, B : SupportPoint, C : SupportPoint) : (vector, vector, number)
+	local U : number, V : number, W : number = ClosestBarycentricOnTriangleToOrigin(A.Point, B.Point, C.Point)
+	local ClosestA : vector = A.PointA * U + B.PointA * V + C.PointA * W
+	local ClosestB : vector = A.PointB * U + B.PointB * V + C.PointB * W
+	local Delta : vector = ClosestA - ClosestB
+	return ClosestA, ClosestB, vector_magnitude(Delta)
+end
+
+local function ClosestWitnessPointsFromSimplexToOrigin(Simplex : { SupportPoint }) : (vector, vector, number)
+	local Count : number = #Simplex
+	if Count == 0 then
+		return vector_create(0, 0, 0), vector_create(0, 0, 0), 0
+	end
+	if Count == 1 then
+		local P : SupportPoint = Simplex[1]
+		local Delta : vector = P.PointA - P.PointB
+		return P.PointA, P.PointB, vector_magnitude(Delta)
+	end
+	if Count == 2 then
+		return ClosestWitnessPointsOnSegmentToOrigin(Simplex[1], Simplex[2])
+	end
+	if Count == 3 then
+		return ClosestWitnessPointsOnTriangleToOrigin(Simplex[1], Simplex[2], Simplex[3])
+	end
+
+	-- Tetrahedron: take the closest of its 4 faces (best-effort).
+	local A : SupportPoint = Simplex[1]
+	local B : SupportPoint = Simplex[2]
+	local C : SupportPoint = Simplex[3]
+	local D : SupportPoint = Simplex[4]
+
+	local BestA : vector, BestB : vector, BestDist : number = ClosestWitnessPointsOnTriangleToOrigin(A, B, C)
+
+	do
+		local CA : vector, CB : vector, Dist : number = ClosestWitnessPointsOnTriangleToOrigin(A, D, B)
+		if Dist < BestDist then
+			BestA, BestB, BestDist = CA, CB, Dist
+		end
+	end
+
+	do
+		local CA : vector, CB : vector, Dist : number = ClosestWitnessPointsOnTriangleToOrigin(A, C, D)
+		if Dist < BestDist then
+			BestA, BestB, BestDist = CA, CB, Dist
+		end
+	end
+
+	do
+		local CA : vector, CB : vector, Dist : number = ClosestWitnessPointsOnTriangleToOrigin(B, D, C)
+		if Dist < BestDist then
+			BestA, BestB, BestDist = CA, CB, Dist
+		end
+	end
+
+	return BestA, BestB, BestDist
+end
+
 local function ExpandPolytopeInternal(
 	Mode : number,
 	A : SupportFunction | Primitive,
@@ -573,35 +872,62 @@ local function ExpandPolytopeInternal(
 	Simplex : { SupportPoint }
 ) : ManifoldResult
 	if #Simplex < 4 and not ExpandSimplexToTetrahedron(Mode, A, B, KindA, KindB, Simplex) then
-		return {
-			Depth = 0,
-			Normal = vector_create(0, 1, 0),
-			ContactA = vector_create(0, 0, 0),
-			ContactB = vector_create(0, 0, 0),
-		}
+		return FallbackManifoldFromSimplex(Simplex)
 	end
 
-	local Polytope : { SupportPoint } = { Simplex[1], Simplex[2], Simplex[3], Simplex[4] }
-	local Faces : { Face } = {}
+	local Polytope : { SupportPoint } = table_create(POLYTOPE_MAX_ITERATIONS + 4) :: { SupportPoint }
+	Polytope[1] = Simplex[1]
+	Polytope[2] = Simplex[2]
+	Polytope[3] = Simplex[3]
+	Polytope[4] = Simplex[4]
 
-	local FaceA : Face? = MakeFace(Polytope, 1, 2, 3)
-	local FaceB : Face? = MakeFace(Polytope, 1, 4, 2)
-	local FaceC : Face? = MakeFace(Polytope, 1, 3, 4)
-	local FaceD : Face? = MakeFace(Polytope, 2, 4, 3)
+	local Faces : { Face } = table_create(32) :: { Face }
+	local FacePool : { Face } = table_create(32) :: { Face }
+	local EdgePool : { Edge } = table_create(32) :: { Edge }
 
-	if FaceA then Faces[#Faces + 1] = FaceA end
-	if FaceB then Faces[#Faces + 1] = FaceB end
-	if FaceC then Faces[#Faces + 1] = FaceC end
-	if FaceD then Faces[#Faces + 1] = FaceD end
+	do
+		local FaceAOut : Face = AcquireFace(FacePool)
+		local FaceA : Face? = MakeFaceInto(Polytope, 1, 2, 3, FaceAOut)
+		if FaceA then
+			Faces[#Faces + 1] = FaceA
+		else
+			ReleaseFace(FacePool, FaceAOut)
+		end
+	end
+
+	do
+		local FaceBOut : Face = AcquireFace(FacePool)
+		local FaceB : Face? = MakeFaceInto(Polytope, 1, 4, 2, FaceBOut)
+		if FaceB then
+			Faces[#Faces + 1] = FaceB
+		else
+			ReleaseFace(FacePool, FaceBOut)
+		end
+	end
+
+	do
+		local FaceCOut : Face = AcquireFace(FacePool)
+		local FaceC : Face? = MakeFaceInto(Polytope, 1, 3, 4, FaceCOut)
+		if FaceC then
+			Faces[#Faces + 1] = FaceC
+		else
+			ReleaseFace(FacePool, FaceCOut)
+		end
+	end
+
+	do
+		local FaceDOut : Face = AcquireFace(FacePool)
+		local FaceD : Face? = MakeFaceInto(Polytope, 2, 4, 3, FaceDOut)
+		if FaceD then
+			Faces[#Faces + 1] = FaceD
+		else
+			ReleaseFace(FacePool, FaceDOut)
+		end
+	end
 
 	local BestFace : Face? = FindClosestFace(Faces)
 	if BestFace == nil then
-		return {
-			Depth = 0,
-			Normal = vector_create(0, 1, 0),
-			ContactA = vector_create(0, 0, 0),
-			ContactB = vector_create(0, 0, 0),
-		}
+		return FallbackManifoldFromSimplex(Polytope)
 	end
 
 	local HorizonEdges : { Edge } = table_create(16) :: { Edge }
@@ -638,17 +964,18 @@ local function ExpandPolytopeInternal(
 		local NewIndex : number = #Polytope + 1
 		Polytope[NewIndex] = NewPoint
 
-		table_clear(HorizonEdges)
+		ClearEdges(HorizonEdges, EdgePool)
 		local FaceIndex : number = #Faces
 		while FaceIndex >= 1 do
 			local Face : Face = Faces[FaceIndex]
 			local FacePoint : vector = Polytope[Face.I1].Point
 			if vector_dot(Face.Normal, NewPoint.Point - FacePoint) > EPSILON then
-				AddUniqueEdge(HorizonEdges, Face.I1, Face.I2)
-				AddUniqueEdge(HorizonEdges, Face.I2, Face.I3)
-				AddUniqueEdge(HorizonEdges, Face.I3, Face.I1)
+				AddUniqueEdge(HorizonEdges, Face.I1, Face.I2, EdgePool)
+				AddUniqueEdge(HorizonEdges, Face.I2, Face.I3, EdgePool)
+				AddUniqueEdge(HorizonEdges, Face.I3, Face.I1, EdgePool)
 
 				local LastIndex : number = #Faces
+				ReleaseFace(FacePool, Face)
 				Faces[FaceIndex] = Faces[LastIndex]
 				Faces[LastIndex] = nil :: any
 
@@ -664,21 +991,19 @@ local function ExpandPolytopeInternal(
 
 		for EdgeIndex : number = 1, #HorizonEdges do
 			local Edge : Edge = HorizonEdges[EdgeIndex]
-			local Face : Face? = MakeFace(Polytope, Edge.Start, Edge.Finish, NewIndex)
-			if Face ~= nil then
-				Faces[#Faces + 1] = Face
+			local FaceOut : Face = AcquireFace(FacePool)
+			local NewFace : Face? = MakeFaceInto(Polytope, Edge.Start, Edge.Finish, NewIndex, FaceOut)
+			if NewFace ~= nil then
+				Faces[#Faces + 1] = NewFace
+			else
+				ReleaseFace(FacePool, FaceOut)
 			end
 		end
 	end
 
 	BestFace = FindClosestFace(Faces)
 	if BestFace == nil then
-		return {
-			Depth = 0,
-			Normal = vector_create(0, 1, 0),
-			ContactA = vector_create(0, 0, 0),
-			ContactB = vector_create(0, 0, 0),
-		}
+		return FallbackManifoldFromSimplex(Polytope)
 	end
 
 	local ContactA : vector, ContactB : vector = ComputeFaceContacts(Polytope, BestFace)
@@ -719,6 +1044,41 @@ function ConvexSolver.ExpandPrimitivePolytope(
 	Simplex : { SupportPoint }
 ) : ManifoldResult
 	return ExpandPolytopeInternal(SUPPORT_MODE_PRIMITIVES, PrimitiveA, PrimitiveB, KindA, KindB, Simplex)
+end
+
+function ConvexSolver.Distance(SupportA : SupportFunction, SupportB : SupportFunction) : (boolean, number, vector?, vector?, vector?)
+	local Hit : boolean, Simplex : { SupportPoint } = ConvexSolver.Intersects(SupportA, SupportB)
+	if Hit then
+		return true, 0, nil, nil, nil
+	end
+
+	local ClosestA : vector, ClosestB : vector, Distance : number = ClosestWitnessPointsFromSimplexToOrigin(Simplex)
+	local Normal : vector? = nil
+	if Distance > EPSILON then
+		Normal = (ClosestA - ClosestB) / Distance
+	end
+
+	return false, Distance, Normal, ClosestA, ClosestB
+end
+
+function ConvexSolver.DistancePrimitives(
+	KindA : PrimitiveKind,
+	PrimitiveA : Primitive,
+	KindB : PrimitiveKind,
+	PrimitiveB : Primitive
+) : (boolean, number, vector?, vector?, vector?)
+	local Hit : boolean, Simplex : { SupportPoint } = ConvexSolver.IntersectsPrimitives(KindA, PrimitiveA, KindB, PrimitiveB)
+	if Hit then
+		return true, 0, nil, nil, nil
+	end
+
+	local ClosestA : vector, ClosestB : vector, Distance : number = ClosestWitnessPointsFromSimplexToOrigin(Simplex)
+	local Normal : vector? = nil
+	if Distance > EPSILON then
+		Normal = (ClosestA - ClosestB) / Distance
+	end
+
+	return false, Distance, Normal, ClosestA, ClosestB
 end
 
 function ConvexSolver.SupportSphere(Center : vector, Radius : number) : SupportFunction
