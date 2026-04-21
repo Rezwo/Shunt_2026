@@ -8,6 +8,7 @@ local BoundingVolumeHierarchy = require(script.Parent.BoundingVolumeHierarchy)
 local SpatialHashGrid = require(script.Parent.SpatialHashGrid)
 
 local table_insert : <T>(t: {T}, v: T) -> () = table.insert
+local table_remove : <T>(t: {T}, pos: number) -> T = table.remove :: any
 local table_clear : <T>(t: {T}) -> () = table.clear
 
 local Vector3_new : (number, number, number) -> Vector3 = Vector3.new
@@ -100,6 +101,14 @@ local function GetContainer() : Folder
 	return Container
 end
 
+local function RemoveAdornee(Adornee : Instance)
+	for Index : number = #Debug.Adornees, 1, -1 do
+		if Debug.Adornees[Index] == Adornee then
+			table_remove(Debug.Adornees, Index)
+		end
+	end
+end
+
 local function ScheduleDestroy(Adornee : Instance, Lifetime : number)
 	if Lifetime <= 0 then
 		return
@@ -108,6 +117,10 @@ local function ScheduleDestroy(Adornee : Instance, Lifetime : number)
 	task.delay(Lifetime, function()
 		if Adornee and Adornee.Parent then
 			Adornee:Destroy()
+		end
+
+		if Adornee then
+			RemoveAdornee(Adornee)
 		end
 	end)
 end

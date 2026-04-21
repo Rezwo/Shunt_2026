@@ -32,6 +32,7 @@ export type SweepAndPruneData<DataType> = {
 	Records : { [any] : Record<DataType> },
 	ActivePairs : { [number] : boolean },
 	NextId : number,
+	FreeIds : { number },
 	IdToRecord : { [number] : Record<DataType> },
 	PairCount : number,
 	ActiveIds : { [number] : boolean },
@@ -170,6 +171,7 @@ function SweepAndPrune.New<DataType>() : SweepAndPrune<DataType>
 	self.Records = {}
 	self.ActivePairs = {}
 	self.NextId = 1
+	self.FreeIds = table_create(64) :: { number }
 	self.IdToRecord = {}
 	self.PairCount = 0
 	self.ActiveIds = {}
@@ -177,8 +179,17 @@ function SweepAndPrune.New<DataType>() : SweepAndPrune<DataType>
 end
 
 function SweepAndPrune:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
-	local Id : number = self.NextId
-	self.NextId = Id + 1
+	local FreeIds : { number } = self.FreeIds
+	local FreeCount : number = #FreeIds
+
+	local Id : number
+	if FreeCount > 0 then
+		Id = FreeIds[FreeCount]
+		FreeIds[FreeCount] = nil
+	else
+		Id = self.NextId
+		self.NextId = Id + 1
+	end
 
 	local MinEndpoints : { Endpoint } = table_create(3) :: { Endpoint }
 	local MaxEndpoints : { Endpoint } = table_create(3) :: { Endpoint }
@@ -247,6 +258,7 @@ function SweepAndPrune:Remove<DataType>(Data : DataType)
 
 	self.Records[Data] = nil
 	self.IdToRecord[TargetRecord.Id] = nil
+	self.FreeIds[#self.FreeIds + 1] = TargetRecord.Id
 
 	RebuildPairs(self)
 end
@@ -273,6 +285,7 @@ function SweepAndPrune:GetPairs<DataType>() : { { DataType } }
 	local Results : { { DataType } } = table_create(self.PairCount) :: { { DataType } }
 	local ResultCount : number = 0
 
+	-- Note: output order is not deterministic (hash-map iteration order). Sort externally if needed.
 	for PairKey : number in self.ActivePairs do
 		local IdA : number, IdB : number = DecodePairKey(PairKey)
 		local RecordA : Record<DataType>? = self.IdToRecord[IdA]
@@ -293,6 +306,7 @@ function SweepAndPrune:Clear<DataType>()
 	table_clear(self.ActivePairs)
 	table_clear(self.IdToRecord)
 	table_clear(self.ActiveIds)
+	table_clear(self.FreeIds)
 	self.NextId = 1
 	self.PairCount = 0
 end

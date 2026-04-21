@@ -568,7 +568,7 @@ local function BoundingVolumeHierarchyExample() : ()
 	local Candidates : { Collision.Box } = Collision.QueryBoundingVolumeHierarchy(Hierarchy, QueryBox)
 	local QueryTime : number = os.clock() - StartTime
 
-	print(string.format("Query found %d candidates in %.2fµs", #Candidates, QueryTime * 1000000))
+	print(string.format("Query found %d candidates in %.2fus", #Candidates, QueryTime * 1000000))
 
 	for _, CandidateBox in Candidates do
 		Debug.DrawBox(CandidateBox, Color3.fromRGB(255, 170, 0))
@@ -580,7 +580,7 @@ local function BoundingVolumeHierarchyExample() : ()
 	end)
 	local ExactTime : number = os.clock() - StartTime
 
-	print(string.format("Exact query found %d collisions in %.2fµs", #ExactResults, ExactTime * 1000000))
+	print(string.format("Exact query found %d collisions in %.2fus", #ExactResults, ExactTime * 1000000))
 
 	for _, CollisionBox in ExactResults do
 		Debug.DrawBox(CollisionBox, COLLIDING_COLOR)
@@ -592,7 +592,7 @@ local function BoundingVolumeHierarchyExample() : ()
 	local SphereHits : { Collision.Box } = Collision.QueryBoundingVolumeHierarchyWithSphere(Hierarchy, SphereCenter, SphereRadius)
 	local SphereTime : number = os.clock() - StartTime
 
-	print(string.format("Sphere query found %d hits in %.2fµs", #SphereHits, SphereTime * 1000000))
+	print(string.format("Sphere query found %d hits in %.2fus", #SphereHits, SphereTime * 1000000))
 
 	Debug.DrawSphere(SphereCenter, SphereRadius, Color3.fromRGB(255, 85, 255))
 
@@ -608,12 +608,12 @@ local function BoundingVolumeHierarchyExample() : ()
 	local RayTime : number = os.clock() - StartTime
 
 	if RayHit then
-		print(string.format("Raycast hit at distance %.2f in %.2fµs", RayHit.Distance, RayTime * 1000000))
+		print(string.format("Raycast hit at distance %.2f in %.2fus", RayHit.Distance, RayTime * 1000000))
 		local HitPoint : Vector3 = RayOrigin + RayDirection * RayHit.Distance
 		Debug.DrawLine(RayOrigin, HitPoint, COLLIDING_COLOR)
 		Debug.DrawPoint(HitPoint, COLLIDING_COLOR)
 	else
-		print(string.format("Raycast missed in %.2fµs", RayTime * 1000000))
+		print(string.format("Raycast missed in %.2fus", RayTime * 1000000))
 		Debug.DrawRay(RayOrigin, RayDirection, 200, NOT_COLLIDING_COLOR)
 	end
 end
@@ -681,8 +681,8 @@ local function BoundingVolumeHierarchyVersusSpatialHashGridComparison() : ()
 	local GridQueryTime : number = (os.clock() - StartTime) / Iterations
 
 	print(`\nQuery times (average of {Iterations} iterations):`)
-	print(string.format("  Bounding Volume Hierarchy: %.2fµs (%d candidates)", HierarchyQueryTime * 1000000, HierarchyResults))
-	print(string.format("  Spatial Hash Grid: %.2fµs (%d candidates)", GridQueryTime * 1000000, GridResults))
+	print(string.format("  Bounding Volume Hierarchy: %.2fus (%d candidates)", HierarchyQueryTime * 1000000, HierarchyResults))
+	print(string.format("  Spatial Hash Grid: %.2fus (%d candidates)", GridQueryTime * 1000000, GridResults))
 	print(string.format("  Bounding Volume Hierarchy is %.1fx faster", GridQueryTime / HierarchyQueryTime))
 
 	local Origin : Vector3 = Vector3.new(-100, 100, 100)
@@ -695,7 +695,7 @@ local function BoundingVolumeHierarchyVersusSpatialHashGridComparison() : ()
 	local HierarchyRayTime : number = (os.clock() - StartTime) / Iterations
 
 	print(`\nRaycast times (average of {Iterations} iterations):`)
-	print(string.format("  Bounding Volume Hierarchy: %.2fµs", HierarchyRayTime * 1000000))
+	print(string.format("  Bounding Volume Hierarchy: %.2fus", HierarchyRayTime * 1000000))
 	print(`  (Spatial Hash Grid doesn't support raycasting)`)
 end
 

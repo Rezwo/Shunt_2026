@@ -103,7 +103,12 @@ local function SnapshotAxes(Axes : { Axis }) : { Axis }
 	return table_freeze(Copy)
 end
 
-function Box.GetBoxData(CoordinateFrame : CFrame, Size : Vector3) : ({ Vector3 }, { Axis }, Vector3, Vector3)
+local function FillBoxData(
+	CoordinateFrame : CFrame,
+	Size : Vector3,
+	Vertices : { Vector3 },
+	Axes : { Axis }
+) : (Vector3, Vector3)
 	local HalfSize : Vector3 = Size * 0.5
 
 	local C1 = HalfSize
@@ -118,13 +123,41 @@ function Box.GetBoxData(CoordinateFrame : CFrame, Size : Vector3) : ({ Vector3 }
 	local V1, V2, V3, V4, V5, V6, V7, V8 =
 		PointToWorldSpace(CoordinateFrame, C1, C2, C3, C4, C5, C6, C7, C8)
 
-	local Vertices : { Vector3 } = { V1, V2, V3, V4, V5, V6, V7, V8 }
+	Vertices[1] = V1
+	Vertices[2] = V2
+	Vertices[3] = V3
+	Vertices[4] = V4
+	Vertices[5] = V5
+	Vertices[6] = V6
+	Vertices[7] = V7
+	Vertices[8] = V8
 
-	local Axes : { Axis } = {
-		{ HalfExtent = HalfSize.X, Normal = CoordinateFrame.XVector },
-		{ HalfExtent = HalfSize.Y, Normal = CoordinateFrame.YVector },
-		{ HalfExtent = HalfSize.Z, Normal = CoordinateFrame.ZVector },
-	}
+	local AxisX : Axis? = Axes[1]
+	if AxisX == nil then
+		AxisX = { HalfExtent = HalfSize.X, Normal = CoordinateFrame.XVector }
+		Axes[1] = AxisX
+	else
+		AxisX.HalfExtent = HalfSize.X
+		AxisX.Normal = CoordinateFrame.XVector
+	end
+
+	local AxisY : Axis? = Axes[2]
+	if AxisY == nil then
+		AxisY = { HalfExtent = HalfSize.Y, Normal = CoordinateFrame.YVector }
+		Axes[2] = AxisY
+	else
+		AxisY.HalfExtent = HalfSize.Y
+		AxisY.Normal = CoordinateFrame.YVector
+	end
+
+	local AxisZ : Axis? = Axes[3]
+	if AxisZ == nil then
+		AxisZ = { HalfExtent = HalfSize.Z, Normal = CoordinateFrame.ZVector }
+		Axes[3] = AxisZ
+	else
+		AxisZ.HalfExtent = HalfSize.Z
+		AxisZ.Normal = CoordinateFrame.ZVector
+	end
 
 	local MinX = V1.X local MinY = V1.Y local MinZ = V1.Z
 	local MaxX = V1.X local MaxY = V1.Y local MaxZ = V1.Z
@@ -178,7 +211,14 @@ function Box.GetBoxData(CoordinateFrame : CFrame, Size : Vector3) : ({ Vector3 }
 	if V8.Y > MaxY then MaxY = V8.Y end
 	if V8.Z > MaxZ then MaxZ = V8.Z end
 
-	return Vertices, Axes, Vector3_new(MinX, MinY, MinZ), Vector3_new(MaxX, MaxY, MaxZ)
+	return Vector3_new(MinX, MinY, MinZ), Vector3_new(MaxX, MaxY, MaxZ)
+end
+
+function Box.GetBoxData(CoordinateFrame : CFrame, Size : Vector3) : ({ Vector3 }, { Axis }, Vector3, Vector3)
+	local Vertices : { Vector3 } = table_create(8) :: { Vector3 }
+	local Axes : { Axis } = table_create(3) :: { Axis }
+	local AABBMin : Vector3, AABBMax : Vector3 = FillBoxData(CoordinateFrame, Size, Vertices, Axes)
+	return Vertices, Axes, AABBMin, AABBMax
 end
 
 function Box.New(CoordinateFrame : CFrame, Size : Vector3) : Box
@@ -213,7 +253,9 @@ end
 
 function Box:Update(CoordinateFrame : CFrame, Size : Vector3?)
 	local NewSize : Vector3 = Size or self.Size
-	local Vertices, Axes, AABBMin, AABBMax = Box.GetBoxData(CoordinateFrame, NewSize)
+	local Vertices : { Vector3 } = self.Vertices
+	local Axes : { Axis } = self.Axes
+	local AABBMin : Vector3, AABBMax : Vector3 = FillBoxData(CoordinateFrame, NewSize, Vertices, Axes)
 	local HalfSize = NewSize * 0.5
 	local Pos = CoordinateFrame.Position
 	local XV = CoordinateFrame.XVector
@@ -231,12 +273,12 @@ function Box:Update(CoordinateFrame : CFrame, Size : Vector3?)
 	self.XAxis = vector_create(XV.X, XV.Y, XV.Z)
 	self.YAxis = vector_create(YV.X, YV.Y, YV.Z)
 	self.ZAxis = vector_create(ZV.X, ZV.Y, ZV.Z)
-	self.Vertices = Vertices
-	self.Axes = Axes
 end
 
 function Box:UpdateCoordinateFrame(CoordinateFrame : CFrame)
-	local Vertices, Axes, AABBMin, AABBMax = Box.GetBoxData(CoordinateFrame, self.Size)
+	local Vertices : { Vector3 } = self.Vertices
+	local Axes : { Axis } = self.Axes
+	local AABBMin : Vector3, AABBMax : Vector3 = FillBoxData(CoordinateFrame, self.Size, Vertices, Axes)
 	local Pos = CoordinateFrame.Position
 	local XV = CoordinateFrame.XVector
 	local YV = CoordinateFrame.YVector
@@ -250,8 +292,6 @@ function Box:UpdateCoordinateFrame(CoordinateFrame : CFrame)
 	self.XAxis = vector_create(XV.X, XV.Y, XV.Z)
 	self.YAxis = vector_create(YV.X, YV.Y, YV.Z)
 	self.ZAxis = vector_create(ZV.X, ZV.Y, ZV.Z)
-	self.Vertices = Vertices
-	self.Axes = Axes
 end
 
 function Box:Clone() : Box

@@ -5,7 +5,8 @@
 local abs : (number) -> number = math.abs
 local huge : number = math.huge
 
-local table_remove : <T>(t: { T }, pos: number) -> T = table.remove :: any
+local table_create = table.create
+local table_clear : <T>(t: { T }) -> () = table.clear
 
 local vector_dot : (vector, vector) -> number = vector.dot
 local vector_cross : (vector, vector) -> vector = vector.cross
@@ -98,10 +99,6 @@ local function ToNativeVector(Value : Vector3) : vector
 	return vector_create(Value.X, Value.Y, Value.Z)
 end
 
-local function NegateVec(Value : vector) : vector
-	return vector_create(-Value.x, -Value.y, -Value.z)
-end
-
 local function TripleProduct(A : vector, B : vector, C : vector) : vector
 	return vector_cross(vector_cross(A, B), C)
 end
@@ -191,7 +188,7 @@ end
 
 local function SupportFromFunctions(SupportA : SupportFunction, SupportB : SupportFunction, Direction : vector) : SupportPoint
 	local PointA : vector = SupportA(Direction)
-	local PointB : vector = SupportB(NegateVec(Direction))
+	local PointB : vector = SupportB(-Direction)
 	return {
 		Point = PointA - PointB,
 		PointA = PointA,
@@ -207,7 +204,7 @@ local function SupportFromPrimitives(
 	Direction : vector
 ) : SupportPoint
 	local PointA : vector = SupportPrimitive(KindA, PrimitiveA, Direction)
-	local PointB : vector = SupportPrimitive(KindB, PrimitiveB, NegateVec(Direction))
+	local PointB : vector = SupportPrimitive(KindB, PrimitiveB, -Direction)
 	return {
 		Point = PointA - PointB,
 		PointA = PointA,
@@ -255,7 +252,7 @@ local function HandleLine(Simplex : { SupportPoint }, Direction : { vector }) : 
 	local B : SupportPoint = Simplex[1]
 	local A : SupportPoint = Simplex[2]
 	local AB : vector = B.Point - A.Point
-	local AO : vector = NegateVec(A.Point)
+	local AO : vector = -A.Point
 
 	if SameDirection(AB, AO) then
 		local Perpendicular : vector = TripleProduct(AB, AO, AB)
@@ -279,7 +276,7 @@ local function HandleTriangle(Simplex : { SupportPoint }, Direction : { vector }
 
 	local AB : vector = B.Point - A.Point
 	local AC : vector = C.Point - A.Point
-	local AO : vector = NegateVec(A.Point)
+	local AO : vector = -A.Point
 	local ABC : vector = vector_cross(AB, AC)
 
 	local ABCxAC : vector = vector_cross(ABC, AC)
@@ -309,7 +306,7 @@ local function HandleTriangle(Simplex : { SupportPoint }, Direction : { vector }
 		Direction[1] = ABC
 	else
 		SetSimplexTriangle(Simplex, B, C, A)
-		Direction[1] = NegateVec(ABC)
+		Direction[1] = -ABC
 	end
 
 	return IsNearZero(Direction[1])
@@ -332,7 +329,7 @@ local function DoSimplex(Simplex : { SupportPoint }, Direction : { vector }) : b
 	local AB : vector = B.Point - A.Point
 	local AC : vector = C.Point - A.Point
 	local AD : vector = D.Point - A.Point
-	local AO : vector = NegateVec(A.Point)
+	local AO : vector = -A.Point
 
 	local ABC : vector = vector_cross(AB, AC)
 	local ACD : vector = vector_cross(AC, AD)
@@ -401,7 +398,7 @@ local function ExpandSimplexToTetrahedron(
 
 		local Candidate : SupportPoint = SupportDispatch(Mode, A, B, Direction, KindA, KindB)
 		if ContainsSupportPoint(Simplex, Candidate) then
-			Candidate = SupportDispatch(Mode, A, B, NegateVec(Direction), KindA, KindB)
+			Candidate = SupportDispatch(Mode, A, B, -Direction, KindA, KindB)
 			if ContainsSupportPoint(Simplex, Candidate) then
 				return false
 			end
@@ -431,7 +428,7 @@ local function MakeFace(Polytope : { SupportPoint }, I1 : number, I2 : number, I
 	local Distance : number = vector_dot(Normal, A.Point)
 
 	if Distance < 0 then
-		Normal = NegateVec(Normal)
+		Normal = -Normal
 		Distance = -Distance
 		I2, I3 = I3, I2
 	end
@@ -449,7 +446,8 @@ local function AddUniqueEdge(Edges : { Edge }, Start : number, Finish : number)
 	for EdgeIndex : number = #Edges, 1, -1 do
 		local Existing : Edge = Edges[EdgeIndex]
 		if Existing.Start == Finish and Existing.Finish == Start then
-			table_remove(Edges, EdgeIndex)
+			Edges[EdgeIndex] = Edges[#Edges]
+			Edges[#Edges] = nil :: any
 			return
 		end
 	end
@@ -536,7 +534,7 @@ local function IntersectsInternal(
 	local FirstSupport : SupportPoint = SupportDispatch(Mode, A, B, InitialDirection, KindA, KindB)
 	local Simplex : { SupportPoint } = { FirstSupport }
 
-	local Direction : { vector } = { NegateVec(FirstSupport.Point) }
+	local Direction : { vector } = { -FirstSupport.Point }
 	if IsNearZero(Direction[1]) then
 		Direction[1] = vector_create(0, 1, 0)
 	end
@@ -606,6 +604,8 @@ local function ExpandPolytopeInternal(
 		}
 	end
 
+	local HorizonEdges : { Edge } = table_create(16) :: { Edge }
+
 	for _ = 1, POLYTOPE_MAX_ITERATIONS do
 		BestFace = FindClosestFace(Faces)
 		if BestFace == nil then
@@ -638,15 +638,27 @@ local function ExpandPolytopeInternal(
 		local NewIndex : number = #Polytope + 1
 		Polytope[NewIndex] = NewPoint
 
-		local HorizonEdges : { Edge } = {}
-		for FaceIndex : number = #Faces, 1, -1 do
+		table_clear(HorizonEdges)
+		local FaceIndex : number = #Faces
+		while FaceIndex >= 1 do
 			local Face : Face = Faces[FaceIndex]
 			local FacePoint : vector = Polytope[Face.I1].Point
 			if vector_dot(Face.Normal, NewPoint.Point - FacePoint) > EPSILON then
 				AddUniqueEdge(HorizonEdges, Face.I1, Face.I2)
 				AddUniqueEdge(HorizonEdges, Face.I2, Face.I3)
 				AddUniqueEdge(HorizonEdges, Face.I3, Face.I1)
-				table_remove(Faces, FaceIndex)
+
+				local LastIndex : number = #Faces
+				Faces[FaceIndex] = Faces[LastIndex]
+				Faces[LastIndex] = nil :: any
+
+				-- Re-check the swapped-in face at this index. If we removed the last face,
+				-- clamp to the new end of the array.
+				if FaceIndex > #Faces then
+					FaceIndex = #Faces
+				end
+			else
+				FaceIndex -= 1
 			end
 		end
 

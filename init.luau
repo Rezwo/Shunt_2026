@@ -56,8 +56,10 @@ local function ToVector3(V : vector) : Vector3
 end
 
 local function DistanceSquaredBetweenPoints(PointA : Vector3, PointB : Vector3) : number
-	local Difference : vector = ToNativeVector(PointA - PointB)
-	return vector_dot(Difference, Difference)
+	local DX : number = PointA.X - PointB.X
+	local DY : number = PointA.Y - PointB.Y
+	local DZ : number = PointA.Z - PointB.Z
+	return DX * DX + DY * DY + DZ * DZ
 end
 
 local function GetBoxSupportFunction(TargetBox : Box.Box) : ConvexSolver.SupportFunction
@@ -386,6 +388,11 @@ function Collision.TestCapsuleAgainstCapsuleWithPenetration(
 	CapsuleA : Capsule,
 	CapsuleB : Capsule
 ) : (boolean, number, Vector3?, Vector3, Vector3)
+	local CombinedBoundingRadius : number = CapsuleA.BoundingRadius + CapsuleB.BoundingRadius
+	if DistanceSquaredBetweenPoints(CapsuleA.Position, CapsuleB.Position) > CombinedBoundingRadius * CombinedBoundingRadius then
+		return false, 0, nil, CapsuleA.Position, CapsuleB.Position
+	end
+
 	local ClosestPointA : Vector3, ClosestPointB : Vector3 = GeometryUtilities.ClosestPointsOnTwoSegments(
 		CapsuleA.PointA,
 		CapsuleA.PointB,
@@ -582,45 +589,90 @@ function Collision.RaycastAgainstCapsule(
 		end
 	end
 
-	local function ConsiderCapHit(CapCenter : Vector3, IsStartCap : boolean)
-		local ToCap : vector = ToNativeVector(Origin - CapCenter)
+	do
 		local A2 : number = vector_dot(DirVec, DirVec)
-		local B2 : number = 2 * vector_dot(ToCap, DirVec)
-		local C2 : number = vector_dot(ToCap, ToCap) - Radius * Radius
 
-		local Disc2 : number = B2 * B2 - 4 * A2 * C2
-		if Disc2 >= 0 then
-			local SqrtDisc2 : number = sqrt(Disc2)
-			local CandidateT1 : number = (-B2 - SqrtDisc2) / (2 * A2)
-			local CandidateT2 : number = (-B2 + SqrtDisc2) / (2 * A2)
-			local CapOutward : vector = if IsStartCap then -SegmentUnit else SegmentUnit
+		-- Start cap (center at SegmentA, outward normal is -SegmentUnit).
+		do
+			local CapCenter : Vector3 = SegmentA
+			local ToCap : vector = ToNativeVector(Origin - CapCenter)
+			local B2 : number = 2 * vector_dot(ToCap, DirVec)
+			local C2 : number = vector_dot(ToCap, ToCap) - Radius * Radius
 
-			if CandidateT1 >= 0 then
-				local HitPoint : Vector3 = Origin + Direction * CandidateT1
-				local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
-				local Proj : number = vector_dot(HitVec, SegmentUnit)
-				local PastCap : boolean = if IsStartCap then Proj <= 0 else Proj >= SegmentLength
+			local Disc2 : number = B2 * B2 - 4 * A2 * C2
+			if Disc2 >= 0 then
+				local SqrtDisc2 : number = sqrt(Disc2)
+				local CandidateT1 : number = (-B2 - SqrtDisc2) / (2 * A2)
+				local CandidateT2 : number = (-B2 + SqrtDisc2) / (2 * A2)
+				local CapOutward : vector = -SegmentUnit
 
-				if PastCap then
-					local HitToCapVec : vector = ToNativeVector(HitPoint - CapCenter)
-					if vector_dot(HitToCapVec, CapOutward) >= 0 then
-						if BestT == nil or CandidateT1 < BestT then
+				if CandidateT1 >= 0 then
+					local HitPoint : Vector3 = Origin + Direction * CandidateT1
+					local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
+					local Proj : number = vector_dot(HitVec, SegmentUnit)
+					local PastCap : boolean = Proj <= 0
+
+					if PastCap then
+						local HitToCapVec : vector = ToNativeVector(HitPoint - CapCenter)
+						if vector_dot(HitToCapVec, CapOutward) >= 0 and (BestT == nil or CandidateT1 < BestT) then
 							BestT = CandidateT1
 						end
 					end
 				end
+
+				if CandidateT2 >= 0 then
+					local HitPoint : Vector3 = Origin + Direction * CandidateT2
+					local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
+					local Proj : number = vector_dot(HitVec, SegmentUnit)
+					local PastCap : boolean = Proj <= 0
+
+					if PastCap then
+						local HitToCapVec : vector = ToNativeVector(HitPoint - CapCenter)
+						if vector_dot(HitToCapVec, CapOutward) >= 0 and (BestT == nil or CandidateT2 < BestT) then
+							BestT = CandidateT2
+						end
+					end
+				end
 			end
+		end
 
-			if CandidateT2 >= 0 then
-				local HitPoint : Vector3 = Origin + Direction * CandidateT2
-				local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
-				local Proj : number = vector_dot(HitVec, SegmentUnit)
-				local PastCap : boolean = if IsStartCap then Proj <= 0 else Proj >= SegmentLength
+		-- End cap (center at SegmentB, outward normal is SegmentUnit).
+		do
+			local CapCenter : Vector3 = SegmentB
+			local ToCap : vector = ToNativeVector(Origin - CapCenter)
+			local B2 : number = 2 * vector_dot(ToCap, DirVec)
+			local C2 : number = vector_dot(ToCap, ToCap) - Radius * Radius
 
-				if PastCap then
-					local HitToCapVec : vector = ToNativeVector(HitPoint - CapCenter)
-					if vector_dot(HitToCapVec, CapOutward) >= 0 then
-						if BestT == nil or CandidateT2 < BestT then
+			local Disc2 : number = B2 * B2 - 4 * A2 * C2
+			if Disc2 >= 0 then
+				local SqrtDisc2 : number = sqrt(Disc2)
+				local CandidateT1 : number = (-B2 - SqrtDisc2) / (2 * A2)
+				local CandidateT2 : number = (-B2 + SqrtDisc2) / (2 * A2)
+				local CapOutward : vector = SegmentUnit
+
+				if CandidateT1 >= 0 then
+					local HitPoint : Vector3 = Origin + Direction * CandidateT1
+					local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
+					local Proj : number = vector_dot(HitVec, SegmentUnit)
+					local PastCap : boolean = Proj >= SegmentLength
+
+					if PastCap then
+						local HitToCapVec : vector = ToNativeVector(HitPoint - CapCenter)
+						if vector_dot(HitToCapVec, CapOutward) >= 0 and (BestT == nil or CandidateT1 < BestT) then
+							BestT = CandidateT1
+						end
+					end
+				end
+
+				if CandidateT2 >= 0 then
+					local HitPoint : Vector3 = Origin + Direction * CandidateT2
+					local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
+					local Proj : number = vector_dot(HitVec, SegmentUnit)
+					local PastCap : boolean = Proj >= SegmentLength
+
+					if PastCap then
+						local HitToCapVec : vector = ToNativeVector(HitPoint - CapCenter)
+						if vector_dot(HitToCapVec, CapOutward) >= 0 and (BestT == nil or CandidateT2 < BestT) then
 							BestT = CandidateT2
 						end
 					end
@@ -628,9 +680,6 @@ function Collision.RaycastAgainstCapsule(
 			end
 		end
 	end
-
-	ConsiderCapHit(SegmentA, true)
-	ConsiderCapHit(SegmentB, false)
 
 	return BestT
 end
@@ -643,7 +692,7 @@ function Collision.RaycastAgainstCylinder(
 	local SegmentA : Vector3 = TargetCylinder.PointA
 	local SegmentB : Vector3 = TargetCylinder.PointB
 	local Radius : number = TargetCylinder.Radius
-	local AxisDir : vector = ToNativeVector(TargetCylinder.AxisDirection)
+	local AxisDir : vector = TargetCylinder.AxisDirectionVec
 	local Height : number = TargetCylinder.Height
 
 	local BestT : number? = nil
@@ -685,29 +734,51 @@ function Collision.RaycastAgainstCylinder(
 		end
 	end
 
-	local function ConsiderCylinderCap(CapCenter : Vector3, CapNormal : vector)
-		local Denom : number = vector_dot(DirVec, CapNormal)
+	do
+		-- Bottom cap (center at SegmentA, outward normal is -AxisDir).
+		do
+			local CapCenter : Vector3 = SegmentA
+			local CapNormal : vector = -AxisDir
+			local Denom : number = vector_dot(DirVec, CapNormal)
 
-		if abs(Denom) > 1e-8 then
-			local ToPlane : vector = ToNativeVector(CapCenter - Origin)
-			local T : number = vector_dot(ToPlane, CapNormal) / Denom
+			if abs(Denom) > 1e-8 then
+				local ToPlane : vector = ToNativeVector(CapCenter - Origin)
+				local T : number = vector_dot(ToPlane, CapNormal) / Denom
 
-			if T >= 0 then
-				local HitPoint : Vector3 = Origin + Direction * T
-				local ToHit : vector = ToNativeVector(HitPoint - CapCenter)
-				local DistFromCenterSq : number = vector_dot(ToHit, ToHit)
+				if T >= 0 then
+					local HitPoint : Vector3 = Origin + Direction * T
+					local ToHit : vector = ToNativeVector(HitPoint - CapCenter)
+					local DistFromCenterSq : number = vector_dot(ToHit, ToHit)
 
-				if DistFromCenterSq <= Radius * Radius then
-					if BestT == nil or T < BestT then
+					if DistFromCenterSq <= Radius * Radius and (BestT == nil or T < BestT) then
+						BestT = T
+					end
+				end
+			end
+		end
+
+		-- Top cap (center at SegmentB, outward normal is AxisDir).
+		do
+			local CapCenter : Vector3 = SegmentB
+			local CapNormal : vector = AxisDir
+			local Denom : number = vector_dot(DirVec, CapNormal)
+
+			if abs(Denom) > 1e-8 then
+				local ToPlane : vector = ToNativeVector(CapCenter - Origin)
+				local T : number = vector_dot(ToPlane, CapNormal) / Denom
+
+				if T >= 0 then
+					local HitPoint : Vector3 = Origin + Direction * T
+					local ToHit : vector = ToNativeVector(HitPoint - CapCenter)
+					local DistFromCenterSq : number = vector_dot(ToHit, ToHit)
+
+					if DistFromCenterSq <= Radius * Radius and (BestT == nil or T < BestT) then
 						BestT = T
 					end
 				end
 			end
 		end
 	end
-
-	ConsiderCylinderCap(SegmentA, -AxisDir)
-	ConsiderCylinderCap(SegmentB, AxisDir)
 
 	return BestT
 end
@@ -738,17 +809,11 @@ function Collision.QueryBoundingVolumeHierarchy<DataType>(
 	Hierarchy : BoundingVolumeHierarchy<DataType>,
 	QueryBox : Box
 ) : { DataType }
-	local Vertices : { Vector3 } = QueryBox.Vertices
-	local FirstVertex : Vector3 = Vertices[1]
-	local Minimum : vector = vector_create(FirstVertex.X, FirstVertex.Y, FirstVertex.Z)
-	local Maximum : vector = Minimum
+	local AMin : Vector3 = QueryBox.AABBMin
+	local AMax : Vector3 = QueryBox.AABBMax
 
-	for Index = 2, #Vertices do
-		local CurrentVertex : Vector3 = Vertices[Index]
-		local CurrentVertexNative : vector = vector_create(CurrentVertex.X, CurrentVertex.Y, CurrentVertex.Z)
-		Minimum = vector_min(Minimum, CurrentVertexNative)
-		Maximum = vector_max(Maximum, CurrentVertexNative)
-	end
+	local Minimum : vector = vector_create(AMin.X, AMin.Y, AMin.Z)
+	local Maximum : vector = vector_create(AMax.X, AMax.Y, AMax.Z)
 
 	return BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox(Hierarchy, Minimum, Maximum)
 end
@@ -782,17 +847,11 @@ function Collision.QueryBoundingVolumeHierarchyExactBoxBox(
 	Hierarchy : BoundingVolumeHierarchy<Box>,
 	QueryBox : Box
 ) : { Box }
-	local Vertices = QueryBox.Vertices
-	local FirstVertex = Vertices[1]
-	local QMin = vector_create(FirstVertex.X, FirstVertex.Y, FirstVertex.Z)
-	local QMax = QMin
+	local AMin : Vector3 = QueryBox.AABBMin
+	local AMax : Vector3 = QueryBox.AABBMax
 
-	for I = 2, 8 do
-		local V = Vertices[I]
-		local VN = vector_create(V.X, V.Y, V.Z)
-		QMin = vector_min(QMin, VN)
-		QMax = vector_max(QMax, VN)
-	end
+	local QMin : vector = vector_create(AMin.X, AMin.Y, AMin.Z)
+	local QMax : vector = vector_create(AMax.X, AMax.Y, AMax.Z)
 
 	return BoundingVolumeHierarchy.QueryExactBoxBox(
 		Hierarchy,
@@ -896,11 +955,10 @@ function Collision.QueryBoundingVolumeHierarchyWithCylinderBroadPhase<DataType>(
 	return Collision.QueryBoundingVolumeHierarchyWithCylinder(Hierarchy, QueryCylinder)
 end
 
--- ─── Sphere collision tests ──────────────────────────────────────────────────
+-- Sphere collision tests
 
 function Collision.TestSphereAgainstSphere(SphereA : Sphere, SphereB : Sphere) : boolean
-	local Difference : vector = ToNativeVector(SphereA.Position - SphereB.Position)
-	local DistanceSquared : number = vector_dot(Difference, Difference)
+	local DistanceSquared : number = DistanceSquaredBetweenPoints(SphereA.Position, SphereB.Position)
 	local CombinedRadius : number = SphereA.Radius + SphereB.Radius
 	return DistanceSquared <= CombinedRadius * CombinedRadius
 end
@@ -954,11 +1012,13 @@ function Collision.RaycastAgainstSphere(Origin : Vector3, Direction : Vector3, T
 	return nil
 end
 
--- ─── CollisionResult wrappers ─────────────────────────────────────────────────
+-- CollisionResult wrappers
 
 function Collision.TestSphereAgainstSphereResult(SphereA : Sphere, SphereB : Sphere) : CollisionResult
-	local Difference : vector = ToNativeVector(SphereB.Position - SphereA.Position)
-	local DistanceSquared : number = vector_dot(Difference, Difference)
+	local DX : number = SphereB.Position.X - SphereA.Position.X
+	local DY : number = SphereB.Position.Y - SphereA.Position.Y
+	local DZ : number = SphereB.Position.Z - SphereA.Position.Z
+	local DistanceSquared : number = DX * DX + DY * DY + DZ * DZ
 	local CombinedRadius : number = SphereA.Radius + SphereB.Radius
 
 	if DistanceSquared > CombinedRadius * CombinedRadius then
@@ -968,7 +1028,7 @@ function Collision.TestSphereAgainstSphereResult(SphereA : Sphere, SphereB : Sph
 	local Distance : number = sqrt(DistanceSquared)
 	local Normal : Vector3
 	if Distance > 1e-8 then
-		Normal = Vector3_new(Difference.x / Distance, Difference.y / Distance, Difference.z / Distance)
+		Normal = Vector3_new(DX / Distance, DY / Distance, DZ / Distance)
 	else
 		Normal = Vector3_xAxis
 	end
@@ -1102,7 +1162,7 @@ function Collision.TestCylinderAgainstCylinderResult(CylinderA : Cylinder, Cylin
 	)
 end
 
--- ─── BVH typed-sphere query ───────────────────────────────────────────────────
+-- BVH typed-sphere query
 
 function Collision.QueryBoundingVolumeHierarchyWithSphereTyped<DataType>(
 	Hierarchy : BoundingVolumeHierarchy<DataType>,
@@ -1111,7 +1171,7 @@ function Collision.QueryBoundingVolumeHierarchyWithSphereTyped<DataType>(
 	return Collision.QueryBoundingVolumeHierarchyWithSphere(Hierarchy, QuerySphere.Position, QuerySphere.Radius)
 end
 
--- ─── BVH RaycastAll ───────────────────────────────────────────────────────────
+-- BVH RaycastAll
 
 function Collision.RaycastAllAgainstBoundingVolumeHierarchy<DataType>(
 	Hierarchy : BoundingVolumeHierarchy<DataType>,
@@ -1124,7 +1184,7 @@ function Collision.RaycastAllAgainstBoundingVolumeHierarchy<DataType>(
 	return BoundingVolumeHierarchy.RaycastAll(Hierarchy, OriginVector, DirectionVector, MaximumDistance)
 end
 
--- ─── Shape dispatch setup ─────────────────────────────────────────────────────
+-- Shape dispatch setup
 -- Wired here (after all collision functions exist) to avoid a circular require.
 
 ShapeModule.SetDispatch({

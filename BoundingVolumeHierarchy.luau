@@ -20,9 +20,6 @@ local vector_min : (vector, vector) -> vector = vector.min
 local vector_max : (vector, vector) -> vector = vector.max
 local vector_create : (number, number, number) -> vector = vector.create
 
-local ExactQueryStack : { number } = table_create(64) :: { number }
-local ExactQueryResults : { any } = table_create(64) :: { any }
-
 export type AxisAlignedBoundingBox = {
 	Minimum : vector,
 	Maximum : vector,
@@ -86,10 +83,9 @@ type BuildStackEntry = {
 
 local SeparatingAxisTheorem = require(script.Parent.SeparatingAxisTheorem)
 
-local BuildStack : { BuildStackEntry } = table_create(128) :: { BuildStackEntry }
-local BinCounts : { number } = table_create(BIN_COUNT) :: { number }
-local BinBoundingBoxMinimum : { vector } = table_create(BIN_COUNT) :: { vector }
-local BinBoundingBoxMaximum : { vector } = table_create(BIN_COUNT) :: { vector }
+local function RaycastHitLessThan<DataType>(A : RaycastHit<DataType>, B : RaycastHit<DataType>) : boolean
+	return A.Distance < B.Distance
+end
 
 local function CalculateSurfaceArea(Minimum : vector, Maximum : vector) : number
 	local Extent : vector = Maximum - Minimum
@@ -239,19 +235,19 @@ function BoundingVolumeHierarchy.Build<DataType>(
 		}
 	end
 
+	local BuildStack : { BuildStackEntry } = table_create(128) :: { BuildStackEntry }
+	local BinCounts : { number } = table_create(BIN_COUNT) :: { number }
+	local BinBoundingBoxMinimum : { vector } = table_create(BIN_COUNT) :: { vector }
+	local BinBoundingBoxMaximum : { vector } = table_create(BIN_COUNT) :: { vector }
+	local RightCounts : { number } = table_create(BIN_COUNT) :: { number }
+	local RightAreas : { number } = table_create(BIN_COUNT) :: { number }
+
 	local Nodes : { Node } = table_create(PrimitiveCount * 2) :: { Node }
 	local NodeCount : number = 0
 	local LeafCount : number = 0
 
 	local StackPointer : number = 1
-	local InitEntry : BuildStackEntry = BuildStack[1]
-	if InitEntry then
-		InitEntry.ParentIndex = -1
-		InitEntry.StartIndex = 1
-		InitEntry.EndIndex = PrimitiveCount + 1
-	else
-		BuildStack[1] = { ParentIndex = -1, StartIndex = 1, EndIndex = PrimitiveCount + 1 }
-	end
+	BuildStack[1] = { ParentIndex = -1, StartIndex = 1, EndIndex = PrimitiveCount + 1 }
 
 	while StackPointer > 0 do
 		local Entry : BuildStackEntry = BuildStack[StackPointer]
@@ -346,9 +342,6 @@ function BoundingVolumeHierarchy.Build<DataType>(
 					CurrentPrimitive.BoundingBox.Minimum, CurrentPrimitive.BoundingBox.Maximum
 				)
 			end
-
-			local RightCounts : { number } = table_create(BIN_COUNT) :: { number }
-			local RightAreas : { number } = table_create(BIN_COUNT) :: { number }
 
 			local RightCount : number = 0
 			local RightMinimum : vector = INFINITY_POSITIVE
@@ -788,9 +781,7 @@ function BoundingVolumeHierarchy.RaycastAll<DataType>(
 	end
 
 	if #Results > 1 then
-		table_sort(Results, function(A : RaycastHit<DataType>, B : RaycastHit<DataType>) : boolean
-			return A.Distance < B.Distance
-		end)
+		table_sort(Results, RaycastHitLessThan)
 	end
 
 	return Results
@@ -800,21 +791,15 @@ function BoundingVolumeHierarchy.CreatePrimitiveFromBox<DataType>(
 	SourceBox : Box.Box,
 	Data : DataType
 ) : Primitive<DataType>
-	local Vertices : { Vector3 } = SourceBox.Vertices
-	local FirstVertex : Vector3 = Vertices[1]
-	local Minimum : vector = vector_create(FirstVertex.X, FirstVertex.Y, FirstVertex.Z)
-	local Maximum : vector = Minimum
+	local AMin : Vector3 = SourceBox.AABBMin
+	local AMax : Vector3 = SourceBox.AABBMax
 
-	for Index : number = 2, #Vertices do
-		local CurrentVertex : Vector3 = Vertices[Index]
-		local CurrentVertexNative : vector = vector_create(CurrentVertex.X, CurrentVertex.Y, CurrentVertex.Z)
-		Minimum = vector_min(Minimum, CurrentVertexNative)
-		Maximum = vector_max(Maximum, CurrentVertexNative)
-	end
+	local Minimum : vector = vector_create(AMin.X, AMin.Y, AMin.Z)
+	local Maximum : vector = vector_create(AMax.X, AMax.Y, AMax.Z)
 
 	return {
 		BoundingBox = { Minimum = Minimum, Maximum = Maximum },
-		Centroid = (Minimum + Maximum) * 0.5,
+		Centroid = SourceBox.PositionVec,
 		Data = Data,
 	}
 end
@@ -1076,14 +1061,7 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 			end
 		end
 
-		-- Candidate 5: Swap L <-> R (both must be leaves; symmetric so cost is identical, included for completeness)
-		if L.PrimitiveCount > 0 and R.PrimitiveCount > 0 then
-			local Cost : number = TRAVERSAL_COST + (RSA * InvPSA) * RC + (LSA * InvPSA) * LC
-			if Cost < BestCost then
-				BestCost = Cost
-				BestRotation = 5
-			end
-		end
+		-- Candidate 5 intentionally omitted: swapping sibling leaves does not change SAH cost.
 
 		-- Candidate 6: Swap LL <-> RL (both must be leaves, both L and R must be internal)
 		if LIsInternal and RIsInternal and Nodes[LLI].PrimitiveCount > 0 and Nodes[RLI].PrimitiveCount > 0 then
@@ -1202,12 +1180,6 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 			SubtreeCount[RI] = Nodes[RI].PrimitiveCount
 			SubtreeCount[LRI] = Nodes[LRI].PrimitiveCount
 			SubtreeCount[LI] = SubtreeCount[LLI] + SubtreeCount[LRI]
-			RotationsApplied += 1
-
-		elseif BestRotation == 5 then
-			SwapLeafData(Nodes, LI, RI)
-			SubtreeCount[LI] = Nodes[LI].PrimitiveCount
-			SubtreeCount[RI] = Nodes[RI].PrimitiveCount
 			RotationsApplied += 1
 
 		elseif BestRotation == 6 then

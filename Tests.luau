@@ -128,6 +128,43 @@ local function SpatialHashGridRegression()
 	local AfterRemove = Grid:QueryExact(BoxA)
 	Assert(#AfterRemove == 1 and AfterRemove[1] == "A", "exact query should shrink after removal")
 
+	-- Removal should work even if the caller mutated the Box before removing it.
+	-- (The grid tracks the last inserted cell-range per item.)
+	local Moving = Collision.Box.New(CFrame.new(0, 0, 0), Vector3.new(4, 4, 4))
+	Grid:Insert(Moving, "Moving")
+	Moving:UpdateCoordinateFrame(CFrame.new(100, 0, 0))
+	Assert(Grid:Remove(Moving, "Moving"), "remove should succeed even if the box moved before removal")
+	local BroadAfterMoveRemove = Grid:QueryBroad(BoxA)
+	local BroadAfterSet : { [string] : boolean } = {}
+	for Index : number = 1, #BroadAfterMoveRemove do
+		BroadAfterSet[BroadAfterMoveRemove[Index]] = true
+	end
+	Assert(BroadAfterSet["Moving"] == nil, "removed moved item should not remain in old cells")
+
+	-- Update should move an item between cells without requiring caller-managed remove+insert order.
+	local UpdateGrid = Collision.SpatialHashGrid.New(5)
+	local Moving2 = Collision.Box.New(CFrame.new(0, 0, 0), Vector3.new(4, 4, 4))
+	UpdateGrid:Insert(Moving2, "Moving2")
+	Moving2:UpdateCoordinateFrame(CFrame.new(20, 0, 0))
+	UpdateGrid:Update("Moving2", Moving2)
+
+	local OldQueryBox = Collision.Box.New(CFrame.new(0, 0, 0), Vector3.new(4, 4, 4))
+	local OldBroad = UpdateGrid:QueryBroad(OldQueryBox)
+	for Index : number = 1, #OldBroad do
+		Assert(OldBroad[Index] ~= "Moving2", "updated item should not remain in its old cell range")
+	end
+
+	local NewQueryBox = Collision.Box.New(CFrame.new(20, 0, 0), Vector3.new(4, 4, 4))
+	local NewBroad = UpdateGrid:QueryBroad(NewQueryBox)
+	local FoundMoving2 : boolean = false
+	for Index : number = 1, #NewBroad do
+		if NewBroad[Index] == "Moving2" then
+			FoundMoving2 = true
+			break
+		end
+	end
+	Assert(FoundMoving2, "updated item should appear in its new cell range")
+
 	-- QueryBroad returns cell-candidates; Query applies a cheap AABB filter on top.
 	local CoarseGrid = Collision.SpatialHashGrid.New(10)
 	local CoarseA = Collision.Box.New(CFrame.new(1, 0, 0), Vector3.new(2, 2, 2))
@@ -201,6 +238,9 @@ local function GenericShapeResultRegression()
 end
 
 local function RandomizedSweepBroadPhaseRegression()
+	math.randomseed(1337)
+	math.random()
+
 	for Iteration : number = 1, 20 do
 		local BroadPhase = Collision.SweepAndPrune.New()
 		local Names : { string } = {}
@@ -252,6 +292,9 @@ local function ConvexSolverCompatibilityRegression()
 end
 
 local function RandomizedConvexParityRegression()
+	math.randomseed(7331)
+	math.random()
+
 	for _ = 1, 20 do
 		local SphereA = Collision.Shape.Sphere(CFrame.new(math.random(-5, 5), 0, 0), math.random(1, 3))
 		local SphereB = Collision.Shape.Sphere(CFrame.new(math.random(-5, 5), 0, 0), math.random(1, 3))
