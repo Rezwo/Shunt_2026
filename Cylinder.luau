@@ -12,8 +12,19 @@ local Vector3_zAxis : Vector3 = Vector3.zAxis
 local sqrt : (number) -> number = math.sqrt
 local min : (...number) -> number = math.min
 
+local vector_cross : (vector, vector) -> vector = vector.cross
 local vector_magnitude : (vector) -> number = vector.magnitude
 local vector_create : (number, number, number) -> vector = vector.create
+
+local EPSILON : number = 1e-6
+
+local function ToNativeVector(Value : Vector3) : vector
+	return vector_create(Value.X, Value.Y, Value.Z)
+end
+
+local function ToVector3(Value : vector) : Vector3
+	return Vector3_new(Value.x, Value.y, Value.z)
+end
 
 -- Readonly view of a Cylinder: exposes data fields without mutation methods.
 -- Obtain via Cylinder:Freeze().
@@ -97,21 +108,21 @@ function Cylinder.FromPoints(PointA : Vector3, PointB : Vector3, Radius : number
 
 	local CoordinateFrame : CFrame
 	local AxisDirection : Vector3
-	if Height > 1e-6 then
-		AxisDirection = Axis * (1 / Height)
-		local Right : Vector3 = AxisDirection:Cross(Vector3_xAxis)
-		local RightVec : vector = vector_create(Right.X, Right.Y, Right.Z)
+	if Height > EPSILON then
+		local AxisDirectionVec : vector = AxisVec / Height
+		AxisDirection = ToVector3(AxisDirectionVec)
+		local RightVec : vector = vector_cross(AxisDirectionVec, ToNativeVector(Vector3_xAxis))
 		local RightMag : number = vector_magnitude(RightVec)
-		if RightMag < 1e-6 then
-			Right = AxisDirection:Cross(Vector3_zAxis)
-			RightVec = vector_create(Right.X, Right.Y, Right.Z)
+		if RightMag < EPSILON then
+			RightVec = vector_cross(AxisDirectionVec, ToNativeVector(Vector3_zAxis))
 			RightMag = vector_magnitude(RightVec)
 		end
-		Right = Right * (1 / RightMag)
-		local Forward : Vector3 = Right:Cross(AxisDirection)
-		local ForwardVec : vector = vector_create(Forward.X, Forward.Y, Forward.Z)
-		Forward = Forward * (1 / vector_magnitude(ForwardVec))
-		CoordinateFrame = CFrame.fromMatrix(Center, Right, AxisDirection, -Forward)
+
+		local Right : vector = RightVec / RightMag
+		local Forward : vector = vector_cross(Right, AxisDirectionVec)
+		local ForwardMagnitude : number = vector_magnitude(Forward)
+		Forward = Forward / ForwardMagnitude
+		CoordinateFrame = CFrame.fromMatrix(Center, ToVector3(Right), AxisDirection, -ToVector3(Forward))
 	else
 		CoordinateFrame = CFrame.new(Center)
 		AxisDirection = Vector3_yAxis

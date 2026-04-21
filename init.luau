@@ -49,6 +49,11 @@ local function ToNativeVector(V : Vector3) : vector
 	return vector_create(V.X, V.Y, V.Z)
 end
 
+local function DistanceSquaredBetweenPoints(PointA : Vector3, PointB : Vector3) : number
+	local Difference : vector = ToNativeVector(PointA - PointB)
+	return vector_dot(Difference, Difference)
+end
+
 export type Box = Box.Box
 export type Axis = Box.Axis
 export type ReadonlyBox = Box.ReadonlyBox
@@ -92,18 +97,36 @@ Collision.PriorityQueue = PriorityQueue
 Collision.Debug = Debug
 
 function Collision.TestBoxAgainstBox(BoxA : Box, BoxB : Box) : boolean
-	local Distance : number = (BoxA.Position - BoxB.Position).Magnitude
-	if Distance > BoxA.BoundingRadius + BoxB.BoundingRadius then
+	-- Reject obvious misses before running the exact OBB test.
+	local Offset : vector = BoxA.PositionVec - BoxB.PositionVec
+	local CombinedRadius : number = BoxA.BoundingRadius + BoxB.BoundingRadius
+	if vector_dot(Offset, Offset) > CombinedRadius * CombinedRadius then
 		return false
 	end
 
-	return SeparatingAxisTheorem.Test(
-		BoxA.CoordinateFrame,
-		BoxA.Vertices,
-		BoxA.Axes,
-		BoxB.CoordinateFrame,
-		BoxB.Vertices,
-		BoxB.Axes
+	-- The AABB pass keeps most non-overlaps out of the exact SAT path.
+	local AMin : Vector3 = BoxA.AABBMin
+	local AMax : Vector3 = BoxA.AABBMax
+	local BMin : Vector3 = BoxB.AABBMin
+	local BMax : Vector3 = BoxB.AABBMax
+
+	if AMax.X < BMin.X or AMin.X > BMax.X
+		or AMax.Y < BMin.Y or AMin.Y > BMax.Y
+		or AMax.Z < BMin.Z or AMin.Z > BMax.Z
+	then
+		return false
+	end
+
+	-- Run the exact OBB overlap test only when both broad-phase checks pass.
+	local HalfSizeA : Vector3 = BoxA.HalfSize
+	local HalfSizeB : Vector3 = BoxB.HalfSize
+
+	return SeparatingAxisTheorem.TestBoxBoxFast(
+		BoxA.XAxis, BoxA.YAxis, BoxA.ZAxis,
+		HalfSizeA.X, HalfSizeA.Y, HalfSizeA.Z,
+		BoxB.XAxis, BoxB.YAxis, BoxB.ZAxis,
+		HalfSizeB.X, HalfSizeB.Y, HalfSizeB.Z,
+		Offset.x, Offset.y, Offset.z
 	)
 end
 
@@ -189,8 +212,8 @@ function Collision.RaycastAgainstBox(Origin : Vector3, Direction : Vector3, Targ
 end
 
 function Collision.TestCapsuleAgainstCapsule(CapsuleA : Capsule, CapsuleB : Capsule) : boolean
-	local Distance : number = (CapsuleA.Position - CapsuleB.Position).Magnitude
-	if Distance > CapsuleA.BoundingRadius + CapsuleB.BoundingRadius then
+	local CombinedBoundingRadius : number = CapsuleA.BoundingRadius + CapsuleB.BoundingRadius
+	if DistanceSquaredBetweenPoints(CapsuleA.Position, CapsuleB.Position) > CombinedBoundingRadius * CombinedBoundingRadius then
 		return false
 	end
 
@@ -229,7 +252,7 @@ function Collision.TestCapsuleAgainstCapsuleWithPenetration(
 
 	local SeparationAxis : Vector3
 	if Distance > 1e-8 then
-		SeparationAxis = (ClosestPointA - ClosestPointB) / Distance
+		SeparationAxis = Vector3_new(Difference.x / Distance, Difference.y / Distance, Difference.z / Distance)
 	else
 		SeparationAxis = Vector3_yAxis
 	end
@@ -249,8 +272,8 @@ function Collision.TestCapsuleAgainstSphere(TargetCapsule : Capsule, SphereCente
 end
 
 function Collision.TestCapsuleAgainstBox(TargetCapsule : Capsule, TargetBox : Box) : boolean
-	local Distance : number = (TargetCapsule.Position - TargetBox.Position).Magnitude
-	if Distance > TargetCapsule.BoundingRadius + TargetBox.BoundingRadius then
+	local CombinedBoundingRadius : number = TargetCapsule.BoundingRadius + TargetBox.BoundingRadius
+	if DistanceSquaredBetweenPoints(TargetCapsule.Position, TargetBox.Position) > CombinedBoundingRadius * CombinedBoundingRadius then
 		return false
 	end
 
@@ -295,8 +318,8 @@ function Collision.TestCapsuleAgainstBox(TargetCapsule : Capsule, TargetBox : Bo
 end
 
 function Collision.TestCylinderAgainstCylinder(CylinderA : Cylinder, CylinderB : Cylinder) : boolean
-	local Distance : number = (CylinderA.Position - CylinderB.Position).Magnitude
-	if Distance > CylinderA.BoundingRadius + CylinderB.BoundingRadius then
+	local CombinedBoundingRadius : number = CylinderA.BoundingRadius + CylinderB.BoundingRadius
+	if DistanceSquaredBetweenPoints(CylinderA.Position, CylinderB.Position) > CombinedBoundingRadius * CombinedBoundingRadius then
 		return false
 	end
 
@@ -388,8 +411,8 @@ function Collision.TestCylinderAgainstCylinder(CylinderA : Cylinder, CylinderB :
 end
 
 function Collision.TestCylinderAgainstCapsule(TargetCylinder : Cylinder, TargetCapsule : Capsule) : boolean
-	local Distance : number = (TargetCylinder.Position - TargetCapsule.Position).Magnitude
-	if Distance > TargetCylinder.BoundingRadius + TargetCapsule.BoundingRadius then
+	local CombinedBoundingRadius : number = TargetCylinder.BoundingRadius + TargetCapsule.BoundingRadius
+	if DistanceSquaredBetweenPoints(TargetCylinder.Position, TargetCapsule.Position) > CombinedBoundingRadius * CombinedBoundingRadius then
 		return false
 	end
 
@@ -420,8 +443,8 @@ function Collision.TestCylinderAgainstSphere(TargetCylinder : Cylinder, SphereCe
 end
 
 function Collision.TestCylinderAgainstBox(TargetCylinder : Cylinder, TargetBox : Box) : boolean
-	local Distance : number = (TargetCylinder.Position - TargetBox.Position).Magnitude
-	if Distance > TargetCylinder.BoundingRadius + TargetBox.BoundingRadius then
+	local CombinedBoundingRadius : number = TargetCylinder.BoundingRadius + TargetBox.BoundingRadius
+	if DistanceSquaredBetweenPoints(TargetCylinder.Position, TargetBox.Position) > CombinedBoundingRadius * CombinedBoundingRadius then
 		return false
 	end
 
@@ -528,7 +551,7 @@ function Collision.TestCylinderAgainstCylinderWithPenetration(
 
 	local SeparationAxis : Vector3
 	if AxisDistance > 1e-8 then
-		SeparationAxis = (ClosestOnA - ClosestOnB) / AxisDistance
+		SeparationAxis = Vector3_new(Difference.x / AxisDistance, Difference.y / AxisDistance, Difference.z / AxisDistance)
 	else
 		local AxisA : vector = ToNativeVector(CylinderA.AxisDirection)
 		local SepAxisVec : vector = vector_cross(AxisA, ToNativeVector(Vector3_xAxis))
@@ -777,6 +800,32 @@ function Collision.QueryBoundingVolumeHierarchyExact<DataType>(
 	return Results
 end
 
+function Collision.QueryBoundingVolumeHierarchyExactBoxBox(
+	Hierarchy : BoundingVolumeHierarchy<Box>,
+	QueryBox : Box
+) : { Box }
+	local Vertices = QueryBox.Vertices
+	local FirstVertex = Vertices[1]
+	local QMin = vector_create(FirstVertex.X, FirstVertex.Y, FirstVertex.Z)
+	local QMax = QMin
+
+	for I = 2, 8 do
+		local V = Vertices[I]
+		local VN = vector_create(V.X, V.Y, V.Z)
+		QMin = vector_min(QMin, VN)
+		QMax = vector_max(QMax, VN)
+	end
+
+	return BoundingVolumeHierarchy.QueryExactBoxBox(
+		Hierarchy,
+		QMin, QMax,
+		QueryBox.XAxis, QueryBox.YAxis, QueryBox.ZAxis,
+		QueryBox.HalfSize,
+		QueryBox.Position,
+		QueryBox.BoundingRadius
+	)
+end
+
 function Collision.QueryBoundingVolumeHierarchyWithSphere<DataType>(
 	Hierarchy : BoundingVolumeHierarchy<DataType>,
 	Center : Vector3,
@@ -800,8 +849,8 @@ function Collision.RaycastAgainstBoundingVolumeHierarchy<DataType>(
 	Direction : Vector3,
 	MaximumDistance : number?
 ) : RaycastHit<DataType>?
-	local OriginVector : vector = vector_create(Origin.X, Origin.Y, Origin.Z)
-	local DirectionVector : vector = vector_create(Direction.X, Direction.Y, Direction.Z)
+	local OriginVector : vector = ToNativeVector(Origin)
+	local DirectionVector : vector = ToNativeVector(Direction)
 	return BoundingVolumeHierarchy.Raycast(Hierarchy, OriginVector, DirectionVector, MaximumDistance)
 end
 
@@ -938,8 +987,8 @@ function Collision.RaycastAllAgainstBoundingVolumeHierarchy<DataType>(
 	Direction : Vector3,
 	MaximumDistance : number?
 ) : { RaycastHit<DataType> }
-	local OriginVector : vector = vector_create(Origin.X, Origin.Y, Origin.Z)
-	local DirectionVector : vector = vector_create(Direction.X, Direction.Y, Direction.Z)
+	local OriginVector : vector = ToNativeVector(Origin)
+	local DirectionVector : vector = ToNativeVector(Direction)
 	return BoundingVolumeHierarchy.RaycastAll(Hierarchy, OriginVector, DirectionVector, MaximumDistance)
 end
 

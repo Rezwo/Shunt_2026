@@ -6,13 +6,24 @@ local PointToWorldSpace : (CFrame, ...Vector3) -> ...Vector3 = (CFrame.identity.
 
 local Vector3_new : (number, number, number) -> Vector3 = Vector3.new
 local Vector3_xAxis : Vector3 = Vector3.xAxis
+local Vector3_zAxis : Vector3 = Vector3.zAxis
 
-local sqrt : (number) -> number = math.sqrt
 local max : (...number) -> number = math.max
 local min : (...number) -> number = math.min
 
+local vector_cross : (vector, vector) -> vector = vector.cross
 local vector_magnitude : (vector) -> number = vector.magnitude
 local vector_create : (number, number, number) -> vector = vector.create
+
+local EPSILON : number = 1e-6
+
+local function ToNativeVector(Value : Vector3) : vector
+	return vector_create(Value.X, Value.Y, Value.Z)
+end
+
+local function ToVector3(Value : vector) : Vector3
+	return Vector3_new(Value.x, Value.y, Value.z)
+end
 
 -- Readonly view of a Capsule: exposes data fields without mutation methods.
 -- Obtain via Capsule:Freeze().
@@ -90,13 +101,19 @@ function Capsule.FromPoints(PointA : Vector3, PointB : Vector3, Radius : number)
 	local Height : number = vector_magnitude(AxisVec)
 
 	local CoordinateFrame : CFrame
-	if Height > 1e-6 then
-		local UpVector : Vector3 = Axis * (1 / Height)
-		local CrossResult : Vector3 = UpVector:Cross(Vector3_xAxis)
-		local CrossVec : vector = vector_create(CrossResult.X, CrossResult.Y, CrossResult.Z)
+	if Height > EPSILON then
+		local UpVector : vector = AxisVec / Height
+		local CrossVec : vector = vector_cross(UpVector, ToNativeVector(Vector3_xAxis))
 		local CrossMag : number = vector_magnitude(CrossVec)
-		if CrossMag > 1e-6 then
-			CoordinateFrame = CFrame.lookAlong(Center, CrossResult * (1 / CrossMag), UpVector)
+
+		if CrossMag <= EPSILON then
+			CrossVec = vector_cross(UpVector, ToNativeVector(Vector3_zAxis))
+			CrossMag = vector_magnitude(CrossVec)
+		end
+
+		if CrossMag > EPSILON then
+			local LookVector : vector = CrossVec / CrossMag
+			CoordinateFrame = CFrame.lookAlong(Center, ToVector3(LookVector), ToVector3(UpVector))
 		else
 			CoordinateFrame = CFrame.new(Center)
 		end

@@ -19,6 +19,9 @@ local vector_min : (vector, vector) -> vector = vector.min
 local vector_max : (vector, vector) -> vector = vector.max
 local vector_create : (number, number, number) -> vector = vector.create
 
+local ExactQueryStack : { number } = table_create(64)
+local ExactQueryResults : { any } = table_create(64)
+
 export type AxisAlignedBoundingBox = {
 	Minimum : vector,
 	Maximum : vector,
@@ -76,12 +79,14 @@ type BuildStackEntry = {
 	EndIndex : number,
 }
 
-local BuildStack = table_create(128) :: { BuildStackEntry }
-local BinCounts = table_create(BIN_COUNT) :: { number }
-local BinBoundingBoxMinimum = table_create(BIN_COUNT) :: { vector }
-local BinBoundingBoxMaximum = table_create(BIN_COUNT) :: { vector }
-local TraversalStack = table_create(64) :: { number }
-local RaycastAllTraversalStack = table_create(64) :: { number }
+local SeparatingAxisTheorem = require(script.Parent.SeparatingAxisTheorem)
+
+local BuildStack : { BuildStackEntry } = table_create(128)
+local BinCounts : { number } = table_create(BIN_COUNT)
+local BinBoundingBoxMinimum : { vector } = table_create(BIN_COUNT)
+local BinBoundingBoxMaximum : { vector } = table_create(BIN_COUNT)
+local TraversalStack : { number } = table_create(64)
+local RaycastAllTraversalStack : { number } = table_create(64)
 
 local function CalculateSurfaceArea(Minimum : vector, Maximum : vector) : number
 	local Extent : vector = Maximum - Minimum
@@ -125,17 +130,92 @@ local function GetLargestAxis(Minimum : vector, Maximum : vector) : number
 	end
 end
 
-local function ReadVectorComponent(Vector : vector, AxisIndex : number) : number
-	if AxisIndex == 0 then
-		return Vector.x
-	elseif AxisIndex == 1 then
-		return Vector.y
-	else
-		return Vector.z
-	end
-end
-
 local BoundingVolumeHierarchy = {}
+
+@native
+function BoundingVolumeHierarchy.QueryExactBoxBox<DataType>(
+	Hierarchy : BoundingVolumeHierarchy<DataType>,
+	QueryMin : vector,
+	QueryMax : vector,
+	QXAxis : vector,
+	QYAxis : vector,
+	QZAxis : vector,
+	QHalf : Vector3,
+	QPos : Vector3,
+	QBR : number
+) : { DataType }
+	local Results : { DataType } = table_create(32)
+	local ResultCount : number = 0
+
+	if Hierarchy.NodeCount == 0 then
+		return Results
+	end
+
+	local Nodes : { Node } = Hierarchy.Nodes
+	local Primitives : { Primitive<DataType> } = Hierarchy.Primitives
+
+	local StackPointer : number = 1
+	ExactQueryStack[1] = 1
+
+	while StackPointer > 0 do
+		local NodeIndex : number = ExactQueryStack[StackPointer]
+		StackPointer -= 1
+
+		local Node : Node = Nodes[NodeIndex]
+
+		if QueryMin.x > Node.BoundingBoxMaximum.x or QueryMax.x < Node.BoundingBoxMinimum.x
+			or QueryMin.y > Node.BoundingBoxMaximum.y or QueryMax.y < Node.BoundingBoxMinimum.y
+			or QueryMin.z > Node.BoundingBoxMaximum.z or QueryMax.z < Node.BoundingBoxMinimum.z
+		then
+			continue
+		end
+
+		if Node.PrimitiveCount > 0 then
+			for Index : number = Node.StartIndex, Node.StartIndex + Node.PrimitiveCount - 1 do
+				local Prim : Primitive<DataType> = Primitives[Index]
+				local PMin : vector = Prim.BoundingBox.Minimum
+				local PMax : vector = Prim.BoundingBox.Maximum
+
+				if QueryMin.x > PMax.x or QueryMax.x < PMin.x
+					or QueryMin.y > PMax.y or QueryMax.y < PMin.y
+					or QueryMin.z > PMax.z or QueryMax.z < PMin.z
+				then
+					continue
+				end
+
+				local Data : any = Prim.Data
+				local OffsetX : number = QPos.X - Data.Position.X
+				local OffsetY : number = QPos.Y - Data.Position.Y
+				local OffsetZ : number = QPos.Z - Data.Position.Z
+				local DistSq : number = OffsetX*OffsetX + OffsetY*OffsetY + OffsetZ*OffsetZ
+				local CR : number = QBR + Data.BoundingRadius
+
+				if DistSq > CR * CR then
+					continue
+				end
+
+				local DataHalf : Vector3 = Data.HalfSize
+				if SeparatingAxisTheorem.TestBoxBoxFast(
+					QXAxis, QYAxis, QZAxis,
+					QHalf.X, QHalf.Y, QHalf.Z,
+					Data.XAxis, Data.YAxis, Data.ZAxis,
+					DataHalf.X, DataHalf.Y, DataHalf.Z,
+					OffsetX, OffsetY, OffsetZ
+					) then
+					ResultCount += 1
+					Results[ResultCount] = Data
+				end
+			end
+		else
+			StackPointer += 1
+			ExactQueryStack[StackPointer] = NodeIndex + 1
+			StackPointer += 1
+			ExactQueryStack[StackPointer] = NodeIndex + Node.RightChildOffset
+		end
+	end
+
+	return Results
+end
 
 function BoundingVolumeHierarchy.Build<DataType>(
 	Primitives : { Primitive<DataType> }
@@ -151,7 +231,7 @@ function BoundingVolumeHierarchy.Build<DataType>(
 		}
 	end
 
-	local Nodes = table_create(PrimitiveCount * 2) :: { Node }
+	local Nodes : { Node } = table_create(PrimitiveCount * 2) :: { Node }
 	local NodeCount : number = 0
 	local LeafCount : number = 0
 
@@ -176,7 +256,7 @@ function BoundingVolumeHierarchy.Build<DataType>(
 		local CentroidMinimum : vector = FirstPrimitive.Centroid
 		local CentroidMaximum : vector = FirstPrimitive.Centroid
 
-		for Index = StartIndex + 1, EndIndex - 1 do
+		for Index : number = StartIndex + 1, EndIndex - 1 do
 			local CurrentPrimitive : Primitive<DataType> = Primitives[Index]
 			NodeMinimum, NodeMaximum = UnionBoundingBoxes(
 				NodeMinimum, NodeMaximum,
@@ -208,7 +288,6 @@ function BoundingVolumeHierarchy.Build<DataType>(
 
 		if PrimitivesInNode <= LEAF_SIZE then
 			CurrentNode.RightChildOffset = 0
-			CurrentNode.PrimitiveCount = PrimitivesInNode
 			LeafCount += 1
 			continue
 		end
@@ -218,9 +297,13 @@ function BoundingVolumeHierarchy.Build<DataType>(
 		local BestCost : number = huge
 		local FoundSplit : boolean = false
 
-		for AxisIndex = 0, 2 do
-			local AxisMinimum : number = ReadVectorComponent(CentroidMinimum, AxisIndex)
-			local AxisMaximum : number = ReadVectorComponent(CentroidMaximum, AxisIndex)
+		for AxisIndex : number = 0, 2 do
+			local AxisMinimum : number = if AxisIndex == 0 then CentroidMinimum.x 
+				elseif AxisIndex == 1 then CentroidMinimum.y 
+				else CentroidMinimum.z
+			local AxisMaximum : number = if AxisIndex == 0 then CentroidMaximum.x 
+				elseif AxisIndex == 1 then CentroidMaximum.y 
+				else CentroidMaximum.z
 
 			if AxisMaximum - AxisMinimum < EPSILON then
 				continue
@@ -228,19 +311,19 @@ function BoundingVolumeHierarchy.Build<DataType>(
 
 			local Scale : number = BIN_COUNT / (AxisMaximum - AxisMinimum)
 
-			for BinIndex = 1, BIN_COUNT do
+			for BinIndex : number = 1, BIN_COUNT do
 				BinCounts[BinIndex] = 0
 				BinBoundingBoxMinimum[BinIndex] = INFINITY_POSITIVE
 				BinBoundingBoxMaximum[BinIndex] = INFINITY_NEGATIVE
 			end
 
-			for Index = StartIndex, EndIndex - 1 do
+			for Index : number = StartIndex, EndIndex - 1 do
 				local CurrentPrimitive : Primitive<DataType> = Primitives[Index]
-				local CentroidValue : number = ReadVectorComponent(CurrentPrimitive.Centroid, AxisIndex)
-				local BinIndex : number = min(
-					BIN_COUNT,
-					max(1, floor((CentroidValue - AxisMinimum) * Scale) + 1)
-				)
+				local CentroidValue : number = if AxisIndex == 0 then CurrentPrimitive.Centroid.x
+					elseif AxisIndex == 1 then CurrentPrimitive.Centroid.y
+					else CurrentPrimitive.Centroid.z
+
+				local BinIndex : number = min(BIN_COUNT, max(1, floor((CentroidValue - AxisMinimum) * Scale) + 1))
 
 				BinCounts[BinIndex] += 1
 				BinBoundingBoxMinimum[BinIndex], BinBoundingBoxMaximum[BinIndex] = UnionBoundingBoxes(
@@ -249,14 +332,14 @@ function BoundingVolumeHierarchy.Build<DataType>(
 				)
 			end
 
-			local RightCounts = table_create(BIN_COUNT) :: { number }
-			local RightAreas = table_create(BIN_COUNT) :: { number }
+			local RightCounts : { number } = table_create(BIN_COUNT) :: { number }
+			local RightAreas : { number } = table_create(BIN_COUNT) :: { number }
 
 			local RightCount : number = 0
 			local RightMinimum : vector = INFINITY_POSITIVE
 			local RightMaximum : vector = INFINITY_NEGATIVE
 
-			for BinIndex = BIN_COUNT, 1, -1 do
+			for BinIndex : number = BIN_COUNT, 1, -1 do
 				RightCount += BinCounts[BinIndex]
 				if BinCounts[BinIndex] > 0 then
 					RightMinimum, RightMaximum = UnionBoundingBoxes(
@@ -272,7 +355,7 @@ function BoundingVolumeHierarchy.Build<DataType>(
 			local LeftMinimum : vector = INFINITY_POSITIVE
 			local LeftMaximum : vector = INFINITY_NEGATIVE
 
-			for BinIndex = 1, BIN_COUNT - 1 do
+			for BinIndex : number = 1, BIN_COUNT - 1 do
 				LeftCount += BinCounts[BinIndex]
 				if BinCounts[BinIndex] > 0 then
 					LeftMinimum, LeftMaximum = UnionBoundingBoxes(
@@ -308,8 +391,12 @@ function BoundingVolumeHierarchy.Build<DataType>(
 		end
 
 		local MiddleIndex : number = StartIndex
-		for Index = StartIndex, EndIndex - 1 do
-			if ReadVectorComponent(Primitives[Index].Centroid, SplitAxis) < SplitPosition then
+		for Index : number = StartIndex, EndIndex - 1 do
+			local CentroidVal : number = if SplitAxis == 0 then Primitives[Index].Centroid.x
+				elseif SplitAxis == 1 then Primitives[Index].Centroid.y
+				else Primitives[Index].Centroid.z
+
+			if CentroidVal < SplitPosition then
 				Primitives[Index], Primitives[MiddleIndex] = Primitives[MiddleIndex], Primitives[Index]
 				MiddleIndex += 1
 			end
@@ -340,7 +427,7 @@ function BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox<DataType>(
 	QueryMinimum : vector,
 	QueryMaximum : vector
 ) : { DataType }
-	local Results : { DataType } = {}
+	local Results : { DataType } = table_create(32)
 
 	if Hierarchy.NodeCount == 0 then
 		return Results
@@ -361,17 +448,17 @@ function BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox<DataType>(
 		if not TestAxisAlignedBoundingBoxIntersection(
 			CurrentNode.BoundingBoxMinimum, CurrentNode.BoundingBoxMaximum,
 			QueryMinimum, QueryMaximum
-		) then
+			) then
 			continue
 		end
 
 		if CurrentNode.PrimitiveCount > 0 then
-			for Index = CurrentNode.StartIndex, CurrentNode.StartIndex + CurrentNode.PrimitiveCount - 1 do
+			for Index : number = CurrentNode.StartIndex, CurrentNode.StartIndex + CurrentNode.PrimitiveCount - 1 do
 				local CurrentPrimitive : Primitive<DataType> = Primitives[Index]
 				if TestAxisAlignedBoundingBoxIntersection(
 					CurrentPrimitive.BoundingBox.Minimum, CurrentPrimitive.BoundingBox.Maximum,
 					QueryMinimum, QueryMaximum
-				) then
+					) then
 					table_insert(Results, CurrentPrimitive.Data)
 				end
 			end
@@ -391,7 +478,7 @@ function BoundingVolumeHierarchy.QuerySphere<DataType>(
 	Center : vector,
 	Radius : number
 ) : { DataType }
-	local Results : { DataType } = {}
+	local Results : { DataType } = table_create(32)
 
 	if Hierarchy.NodeCount == 0 then
 		return Results
@@ -422,7 +509,7 @@ function BoundingVolumeHierarchy.QuerySphere<DataType>(
 		end
 
 		if CurrentNode.PrimitiveCount > 0 then
-			for Index = CurrentNode.StartIndex, CurrentNode.StartIndex + CurrentNode.PrimitiveCount - 1 do
+			for Index : number = CurrentNode.StartIndex, CurrentNode.StartIndex + CurrentNode.PrimitiveCount - 1 do
 				local CurrentPrimitive : Primitive<DataType> = Primitives[Index]
 				local PrimitiveClosestPoint : vector = vector_max(
 					CurrentPrimitive.BoundingBox.Minimum,
@@ -450,7 +537,7 @@ function BoundingVolumeHierarchy.QueryPoint<DataType>(
 	Hierarchy : BoundingVolumeHierarchy<DataType>,
 	Point : vector
 ) : { DataType }
-	local Results : { DataType } = {}
+	local Results : { DataType } = table_create(8)
 
 	if Hierarchy.NodeCount == 0 then
 		return Results
@@ -476,7 +563,7 @@ function BoundingVolumeHierarchy.QueryPoint<DataType>(
 		end
 
 		if CurrentNode.PrimitiveCount > 0 then
-			for Index = CurrentNode.StartIndex, CurrentNode.StartIndex + CurrentNode.PrimitiveCount - 1 do
+			for Index : number = CurrentNode.StartIndex, CurrentNode.StartIndex + CurrentNode.PrimitiveCount - 1 do
 				local CurrentPrimitive : Primitive<DataType> = Primitives[Index]
 				if Point.x >= CurrentPrimitive.BoundingBox.Minimum.x and Point.x <= CurrentPrimitive.BoundingBox.Maximum.x
 					and Point.y >= CurrentPrimitive.BoundingBox.Minimum.y and Point.y <= CurrentPrimitive.BoundingBox.Maximum.y
@@ -496,6 +583,7 @@ function BoundingVolumeHierarchy.QueryPoint<DataType>(
 	return Results
 end
 
+@native
 function BoundingVolumeHierarchy.Raycast<DataType>(
 	Hierarchy : BoundingVolumeHierarchy<DataType>,
 	Origin : vector,
@@ -541,7 +629,7 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 		end
 
 		if CurrentNode.PrimitiveCount > 0 then
-			for Index = CurrentNode.StartIndex, CurrentNode.StartIndex + CurrentNode.PrimitiveCount - 1 do
+			for Index : number = CurrentNode.StartIndex, CurrentNode.StartIndex + CurrentNode.PrimitiveCount - 1 do
 				local CurrentPrimitive : Primitive<DataType> = Primitives[Index]
 
 				local PrimitiveT1 : vector = (CurrentPrimitive.BoundingBox.Minimum - Origin) * InverseDirection
@@ -594,7 +682,7 @@ function BoundingVolumeHierarchy.RaycastAll<DataType>(
 	Direction : vector,
 	MaximumDistance : number?
 ) : { RaycastHit<DataType> }
-	local Results : { RaycastHit<DataType> } = {}
+	local Results : { RaycastHit<DataType> } = table_create(32)
 
 	if Hierarchy.NodeCount == 0 then
 		return Results
@@ -633,7 +721,7 @@ function BoundingVolumeHierarchy.RaycastAll<DataType>(
 		end
 
 		if CurrentNode.PrimitiveCount > 0 then
-			for Index = CurrentNode.StartIndex, CurrentNode.StartIndex + CurrentNode.PrimitiveCount - 1 do
+			for Index : number = CurrentNode.StartIndex, CurrentNode.StartIndex + CurrentNode.PrimitiveCount - 1 do
 				local CurrentPrimitive : Primitive<DataType> = Primitives[Index]
 
 				local PrimitiveT1 : vector = (CurrentPrimitive.BoundingBox.Minimum - Origin) * InverseDirection
@@ -673,7 +761,7 @@ function BoundingVolumeHierarchy.CreatePrimitiveFromBox<DataType>(
 	local Minimum : vector = vector_create(FirstVertex.X, FirstVertex.Y, FirstVertex.Z)
 	local Maximum : vector = Minimum
 
-	for Index = 2, #Vertices do
+	for Index : number = 2, #Vertices do
 		local CurrentVertex : Vector3 = Vertices[Index]
 		local CurrentVertexNative : vector = vector_create(CurrentVertex.X, CurrentVertex.Y, CurrentVertex.Z)
 		Minimum = vector_min(Minimum, CurrentVertexNative)
@@ -729,7 +817,7 @@ function BoundingVolumeHierarchy.Refit<DataType>(
 	local Nodes : { Node } = Hierarchy.Nodes
 	local Primitives : { Primitive<DataType> } = Hierarchy.Primitives
 
-	for Index = Hierarchy.NodeCount, 1, -1 do
+	for Index : number = Hierarchy.NodeCount, 1, -1 do
 		local CurrentNode : Node = Nodes[Index]
 
 		if CurrentNode.PrimitiveCount > 0 then
@@ -737,7 +825,7 @@ function BoundingVolumeHierarchy.Refit<DataType>(
 			local NodeMinimum : vector = FirstPrimitive.BoundingBox.Minimum
 			local NodeMaximum : vector = FirstPrimitive.BoundingBox.Maximum
 
-			for PrimitiveIndex = CurrentNode.StartIndex + 1, CurrentNode.StartIndex + CurrentNode.PrimitiveCount - 1 do
+			for PrimitiveIndex : number = CurrentNode.StartIndex + 1, CurrentNode.StartIndex + CurrentNode.PrimitiveCount - 1 do
 				local CurrentPrimitive : Primitive<DataType> = Primitives[PrimitiveIndex]
 				NodeMinimum, NodeMaximum = UnionBoundingBoxes(
 					NodeMinimum, NodeMaximum,

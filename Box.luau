@@ -6,6 +6,7 @@ local PointToWorldSpace : (CFrame, ...Vector3) -> ...Vector3 = (CFrame.identity.
 
 local vector_magnitude : (vector) -> number = vector.magnitude
 local vector_create : (number, number, number) -> vector = vector.create
+local vector_dot : (vector, vector) -> number = vector.dot
 
 local Vector3_new : (number, number, number) -> Vector3 = Vector3.new
 
@@ -25,22 +26,34 @@ export type Axis = {
 	Normal : Vector3,
 }
 
--- Readonly view of a Box: exposes data fields without mutation methods.
--- Obtain via Box:Freeze(). Fields are structurally identical to BoxData.
 export type ReadonlyBox = {
 	CoordinateFrame : CFrame,
 	Size : Vector3,
+	HalfSize : Vector3,
 	Position : Vector3,
+	PositionVec : vector,
 	BoundingRadius : number,
-	Vertices : {Vector3},
-	Axes : {Axis},
+	AABBMin : Vector3,
+	AABBMax : Vector3,
+	XAxis : vector,
+	YAxis : vector,
+	ZAxis : vector,
+	Vertices : { Vector3 },
+	Axes : { Axis },
 }
 
 export type BoxData = {
 	CoordinateFrame : CFrame,
 	Size : Vector3,
+	HalfSize : Vector3,
 	Position : Vector3,
+	PositionVec : vector,
 	BoundingRadius : number,
+	AABBMin : Vector3,
+	AABBMax : Vector3,
+	XAxis : vector,
+	YAxis : vector,
+	ZAxis : vector,
 	Vertices : { Vector3 },
 	Axes : { Axis },
 }
@@ -56,7 +69,7 @@ type BoxImplementation = {
 	__index : BoxImplementation,
 	New : (CoordinateFrame : CFrame, Size : Vector3) -> Box,
 	FromPart : (Part : BasePart) -> Box,
-	GetBoxData : (CoordinateFrame : CFrame, Size : Vector3) -> ({ Vector3 }, { Axis }),
+	GetBoxData : (CoordinateFrame : CFrame, Size : Vector3) -> ({ Vector3 }, { Axis }, Vector3, Vector3),
 	Update : (self : Box, CoordinateFrame : CFrame, Size : Vector3?) -> (),
 	UpdateCoordinateFrame : (self : Box, CoordinateFrame : CFrame) -> (),
 	Clone : (self : Box) -> Box,
@@ -66,19 +79,19 @@ type BoxImplementation = {
 local Box : BoxImplementation = {} :: BoxImplementation
 Box.__index = Box
 
-function Box.GetBoxData(CoordinateFrame : CFrame, Size : Vector3) : ({ Vector3 }, { Axis })
+function Box.GetBoxData(CoordinateFrame : CFrame, Size : Vector3) : ({ Vector3 }, { Axis }, Vector3, Vector3)
 	local HalfSize : Vector3 = Size * 0.5
 
-	local C1 : Vector3 = HalfSize
-	local C2 : Vector3 = HalfSize * CORNER_MULTIPLIERS[2]
-	local C3 : Vector3 = HalfSize * CORNER_MULTIPLIERS[3]
-	local C4 : Vector3 = HalfSize * CORNER_MULTIPLIERS[4]
-	local C5 : Vector3 = HalfSize * CORNER_MULTIPLIERS[5]
-	local C6 : Vector3 = HalfSize * CORNER_MULTIPLIERS[6]
-	local C7 : Vector3 = HalfSize * CORNER_MULTIPLIERS[7]
-	local C8 : Vector3 = -HalfSize
+	local C1 = HalfSize
+	local C2 = HalfSize * CORNER_MULTIPLIERS[2]
+	local C3 = HalfSize * CORNER_MULTIPLIERS[3]
+	local C4 = HalfSize * CORNER_MULTIPLIERS[4]
+	local C5 = HalfSize * CORNER_MULTIPLIERS[5]
+	local C6 = HalfSize * CORNER_MULTIPLIERS[6]
+	local C7 = HalfSize * CORNER_MULTIPLIERS[7]
+	local C8 = -HalfSize
 
-	local V1 : Vector3, V2 : Vector3, V3 : Vector3, V4 : Vector3, V5 : Vector3, V6 : Vector3, V7 : Vector3, V8 : Vector3 =
+	local V1, V2, V3, V4, V5, V6, V7, V8 =
 		PointToWorldSpace(CoordinateFrame, C1, C2, C3, C4, C5, C6, C7, C8)
 
 	local Vertices : { Vector3 } = { V1, V2, V3, V4, V5, V6, V7, V8 }
@@ -89,17 +102,81 @@ function Box.GetBoxData(CoordinateFrame : CFrame, Size : Vector3) : ({ Vector3 }
 		{ HalfExtent = HalfSize.Z, Normal = CoordinateFrame.ZVector },
 	}
 
-	return Vertices, Axes
+	local MinX = V1.X local MinY = V1.Y local MinZ = V1.Z
+	local MaxX = V1.X local MaxY = V1.Y local MaxZ = V1.Z
+
+	if V2.X < MinX then MinX = V2.X end
+	if V2.Y < MinY then MinY = V2.Y end
+	if V2.Z < MinZ then MinZ = V2.Z end
+	if V2.X > MaxX then MaxX = V2.X end
+	if V2.Y > MaxY then MaxY = V2.Y end
+	if V2.Z > MaxZ then MaxZ = V2.Z end
+
+	if V3.X < MinX then MinX = V3.X end
+	if V3.Y < MinY then MinY = V3.Y end
+	if V3.Z < MinZ then MinZ = V3.Z end
+	if V3.X > MaxX then MaxX = V3.X end
+	if V3.Y > MaxY then MaxY = V3.Y end
+	if V3.Z > MaxZ then MaxZ = V3.Z end
+
+	if V4.X < MinX then MinX = V4.X end
+	if V4.Y < MinY then MinY = V4.Y end
+	if V4.Z < MinZ then MinZ = V4.Z end
+	if V4.X > MaxX then MaxX = V4.X end
+	if V4.Y > MaxY then MaxY = V4.Y end
+	if V4.Z > MaxZ then MaxZ = V4.Z end
+
+	if V5.X < MinX then MinX = V5.X end
+	if V5.Y < MinY then MinY = V5.Y end
+	if V5.Z < MinZ then MinZ = V5.Z end
+	if V5.X > MaxX then MaxX = V5.X end
+	if V5.Y > MaxY then MaxY = V5.Y end
+	if V5.Z > MaxZ then MaxZ = V5.Z end
+
+	if V6.X < MinX then MinX = V6.X end
+	if V6.Y < MinY then MinY = V6.Y end
+	if V6.Z < MinZ then MinZ = V6.Z end
+	if V6.X > MaxX then MaxX = V6.X end
+	if V6.Y > MaxY then MaxY = V6.Y end
+	if V6.Z > MaxZ then MaxZ = V6.Z end
+
+	if V7.X < MinX then MinX = V7.X end
+	if V7.Y < MinY then MinY = V7.Y end
+	if V7.Z < MinZ then MinZ = V7.Z end
+	if V7.X > MaxX then MaxX = V7.X end
+	if V7.Y > MaxY then MaxY = V7.Y end
+	if V7.Z > MaxZ then MaxZ = V7.Z end
+
+	if V8.X < MinX then MinX = V8.X end
+	if V8.Y < MinY then MinY = V8.Y end
+	if V8.Z < MinZ then MinZ = V8.Z end
+	if V8.X > MaxX then MaxX = V8.X end
+	if V8.Y > MaxY then MaxY = V8.Y end
+	if V8.Z > MaxZ then MaxZ = V8.Z end
+
+	return Vertices, Axes, Vector3_new(MinX, MinY, MinZ), Vector3_new(MaxX, MaxY, MaxZ)
 end
 
 function Box.New(CoordinateFrame : CFrame, Size : Vector3) : Box
-	local Vertices : { Vector3 }, Axes : { Axis } = Box.GetBoxData(CoordinateFrame, Size)
+	local Vertices, Axes, AABBMin, AABBMax = Box.GetBoxData(CoordinateFrame, Size)
+	local HalfSize = Size * 0.5
+	local Pos = CoordinateFrame.Position
+	local XV = CoordinateFrame.XVector
+	local YV = CoordinateFrame.YVector
+	local ZV = CoordinateFrame.ZVector
 
 	local self = setmetatable({}, Box) :: any
 	self.CoordinateFrame = CoordinateFrame
 	self.Size = Size
-	self.Position = CoordinateFrame.Position
+	self.HalfSize = HalfSize
+	self.Position = Pos
+	self.PositionVec = vector_create(Pos.X, Pos.Y, Pos.Z)
 	self.BoundingRadius = vector_magnitude(vector_create(Size.X, Size.Y, Size.Z)) * 0.5
+	self.AABBMin = AABBMin
+	self.AABBMax = AABBMax
+	self.XAxis = vector_create(XV.X, XV.Y, XV.Z)
+	self.YAxis = vector_create(YV.X, YV.Y, YV.Z)
+	self.ZAxis = vector_create(ZV.X, ZV.Y, ZV.Z)
 	self.Vertices = Vertices
 	self.Axes = Axes
 
@@ -112,21 +189,43 @@ end
 
 function Box:Update(CoordinateFrame : CFrame, Size : Vector3?)
 	local NewSize : Vector3 = Size or self.Size
-	local Vertices : { Vector3 }, Axes : { Axis } = Box.GetBoxData(CoordinateFrame, NewSize)
+	local Vertices, Axes, AABBMin, AABBMax = Box.GetBoxData(CoordinateFrame, NewSize)
+	local HalfSize = NewSize * 0.5
+	local Pos = CoordinateFrame.Position
+	local XV = CoordinateFrame.XVector
+	local YV = CoordinateFrame.YVector
+	local ZV = CoordinateFrame.ZVector
 
 	self.CoordinateFrame = CoordinateFrame
 	self.Size = NewSize
-	self.Position = CoordinateFrame.Position
+	self.HalfSize = HalfSize
+	self.Position = Pos
+	self.PositionVec = vector_create(Pos.X, Pos.Y, Pos.Z)
 	self.BoundingRadius = vector_magnitude(vector_create(NewSize.X, NewSize.Y, NewSize.Z)) * 0.5
+	self.AABBMin = AABBMin
+	self.AABBMax = AABBMax
+	self.XAxis = vector_create(XV.X, XV.Y, XV.Z)
+	self.YAxis = vector_create(YV.X, YV.Y, YV.Z)
+	self.ZAxis = vector_create(ZV.X, ZV.Y, ZV.Z)
 	self.Vertices = Vertices
 	self.Axes = Axes
 end
 
 function Box:UpdateCoordinateFrame(CoordinateFrame : CFrame)
-	local Vertices : { Vector3 }, Axes : { Axis } = Box.GetBoxData(CoordinateFrame, self.Size)
+	local Vertices, Axes, AABBMin, AABBMax = Box.GetBoxData(CoordinateFrame, self.Size)
+	local Pos = CoordinateFrame.Position
+	local XV = CoordinateFrame.XVector
+	local YV = CoordinateFrame.YVector
+	local ZV = CoordinateFrame.ZVector
 
 	self.CoordinateFrame = CoordinateFrame
-	self.Position = CoordinateFrame.Position
+	self.Position = Pos
+	self.PositionVec = vector_create(Pos.X, Pos.Y, Pos.Z)
+	self.AABBMin = AABBMin
+	self.AABBMax = AABBMax
+	self.XAxis = vector_create(XV.X, XV.Y, XV.Z)
+	self.YAxis = vector_create(YV.X, YV.Y, YV.Z)
+	self.ZAxis = vector_create(ZV.X, ZV.Y, ZV.Z)
 	self.Vertices = Vertices
 	self.Axes = Axes
 end
@@ -136,8 +235,7 @@ function Box:Clone() : Box
 end
 
 function Box:Freeze() : ReadonlyBox
-	local Snapshot : ReadonlyBox = self :: any
-	return Snapshot
+	return self :: any
 end
 
 return Box
