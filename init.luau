@@ -120,6 +120,11 @@ local function ResultFromConvexPrimitivePair(
 	CenterA : Vector3,
 	CenterB : Vector3
 ) : CollisionResult.CollisionResult
+	local CombinedBoundingRadius : number = PrimitiveA.BoundingRadius + PrimitiveB.BoundingRadius
+	if DistanceSquaredBetweenPoints(CenterA, CenterB) > CombinedBoundingRadius * CombinedBoundingRadius then
+		return CollisionResult.Miss()
+	end
+
 	local Hit : boolean, Manifold : ConvexSolver.ManifoldResult? =
 		ConvexSolver.TestPrimitivesWithManifold(KindA, PrimitiveA, KindB, PrimitiveB)
 	if not Hit or Manifold == nil then
@@ -209,6 +214,11 @@ Collision.GetConvexSupportFunctionForShape = GetConvexSupportFunctionForShape
 Collision.GetSupportFunctionForShape = GetConvexSupportFunctionForShape
 
 function Collision.TestConvexShapes(ShapeA : ShapeModule.Shape, ShapeB : ShapeModule.Shape) : boolean
+	local CombinedBoundingRadius : number = ShapeA.BoundingRadius + ShapeB.BoundingRadius
+	if DistanceSquaredBetweenPoints(ShapeA.Position, ShapeB.Position) > CombinedBoundingRadius * CombinedBoundingRadius then
+		return false
+	end
+
 	return ConvexSolver.TestPrimitives(ShapeA.Kind, ShapeA, ShapeB.Kind, ShapeB)
 end
 

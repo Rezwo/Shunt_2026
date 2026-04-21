@@ -42,6 +42,9 @@ export type ManifoldResult = {
 	ContactB : vector,
 }
 
+export type GJKResult = IntersectionResult
+export type EPAResult = ManifoldResult
+
 type BoxPrimitive = {
 	PositionVec : vector,
 	XAxis : vector,
