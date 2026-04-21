@@ -25,7 +25,7 @@ type Axis = {
 type Axes = { Axis }
 
 local EPSILON : number = 1e-10
-local EDGE_AXIS_EPSILON : number = 1e-6
+local EDGE_AXIS_EPSILON : number = 1e-8
 
 local SeparatingAxisTheorem = {}
 

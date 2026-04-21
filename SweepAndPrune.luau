@@ -528,12 +528,12 @@ function SweepAndPrune:Update<DataType>(Data : DataType, NewBox : Box.Box)
 end
 
 function SweepAndPrune:GetPairs<DataType>() : { { DataType } }
-	if self.Dirty and self.BatchDepth == 0 then
+	if self.Dirty then
+		assert(self.BatchDepth == 0, "GetPairs called during a dirty batch; call EndBatch() or Rebuild() first")
 		self.Dirty = false
 		RebuildPairState(self)
 	end
 
-	-- During a batch, pair state is intentionally deferred until EndBatch/Rebuild.
 	-- Outside batch mode, results are returned in stable pair-key order.
 	local Results : { { DataType } } = table_create(self.PairCount) :: { { DataType } }
 	local PairKeys : { number } = table_create(self.PairCount) :: { number }
@@ -580,7 +580,8 @@ function SweepAndPrune:Clear<DataType>()
 end
 
 function SweepAndPrune:GetPairCount<DataType>() : number
-	if self.Dirty and self.BatchDepth == 0 then
+	if self.Dirty then
+		assert(self.BatchDepth == 0, "GetPairCount called during a dirty batch; call EndBatch() or Rebuild() first")
 		self.Dirty = false
 		RebuildPairState(self)
 	end

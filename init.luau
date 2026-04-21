@@ -620,19 +620,14 @@ function Collision.RaycastAgainstCapsule(
 				local SqrtDisc2 : number = sqrt(Disc2)
 				local CandidateT1 : number = (-B2 - SqrtDisc2) / (2 * A2)
 				local CandidateT2 : number = (-B2 + SqrtDisc2) / (2 * A2)
-				local CapOutward : vector = -SegmentUnit
 
 				if CandidateT1 >= 0 then
 					local HitPoint : Vector3 = Origin + Direction * CandidateT1
 					local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
 					local Proj : number = vector_dot(HitVec, SegmentUnit)
-					local PastCap : boolean = Proj <= 0
 
-					if PastCap then
-						local HitToCapVec : vector = ToNativeVector(HitPoint - CapCenter)
-						if vector_dot(HitToCapVec, CapOutward) >= 0 and (BestT == nil or CandidateT1 < BestT) then
-							BestT = CandidateT1
-						end
+					if Proj <= 0 and (BestT == nil or CandidateT1 < BestT) then
+						BestT = CandidateT1
 					end
 				end
 
@@ -640,13 +635,9 @@ function Collision.RaycastAgainstCapsule(
 					local HitPoint : Vector3 = Origin + Direction * CandidateT2
 					local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
 					local Proj : number = vector_dot(HitVec, SegmentUnit)
-					local PastCap : boolean = Proj <= 0
 
-					if PastCap then
-						local HitToCapVec : vector = ToNativeVector(HitPoint - CapCenter)
-						if vector_dot(HitToCapVec, CapOutward) >= 0 and (BestT == nil or CandidateT2 < BestT) then
-							BestT = CandidateT2
-						end
+					if Proj <= 0 and (BestT == nil or CandidateT2 < BestT) then
+						BestT = CandidateT2
 					end
 				end
 			end
@@ -664,19 +655,14 @@ function Collision.RaycastAgainstCapsule(
 				local SqrtDisc2 : number = sqrt(Disc2)
 				local CandidateT1 : number = (-B2 - SqrtDisc2) / (2 * A2)
 				local CandidateT2 : number = (-B2 + SqrtDisc2) / (2 * A2)
-				local CapOutward : vector = SegmentUnit
 
 				if CandidateT1 >= 0 then
 					local HitPoint : Vector3 = Origin + Direction * CandidateT1
 					local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
 					local Proj : number = vector_dot(HitVec, SegmentUnit)
-					local PastCap : boolean = Proj >= SegmentLength
 
-					if PastCap then
-						local HitToCapVec : vector = ToNativeVector(HitPoint - CapCenter)
-						if vector_dot(HitToCapVec, CapOutward) >= 0 and (BestT == nil or CandidateT1 < BestT) then
-							BestT = CandidateT1
-						end
+					if Proj >= SegmentLength and (BestT == nil or CandidateT1 < BestT) then
+						BestT = CandidateT1
 					end
 				end
 
@@ -684,13 +670,9 @@ function Collision.RaycastAgainstCapsule(
 					local HitPoint : Vector3 = Origin + Direction * CandidateT2
 					local HitVec : vector = ToNativeVector(HitPoint - SegmentA)
 					local Proj : number = vector_dot(HitVec, SegmentUnit)
-					local PastCap : boolean = Proj >= SegmentLength
 
-					if PastCap then
-						local HitToCapVec : vector = ToNativeVector(HitPoint - CapCenter)
-						if vector_dot(HitToCapVec, CapOutward) >= 0 and (BestT == nil or CandidateT2 < BestT) then
-							BestT = CandidateT2
-						end
+					if Proj >= SegmentLength and (BestT == nil or CandidateT2 < BestT) then
+						BestT = CandidateT2
 					end
 				end
 			end

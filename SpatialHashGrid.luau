@@ -45,9 +45,9 @@ export type SpatialHashGrid<DataType> = SpatialHashGridData<DataType> & {
 	Remove : (self : SpatialHashGrid<DataType>, SourceBox : Box.Box, Data : DataType) -> boolean,
 	RemoveByData : (self : SpatialHashGrid<DataType>, Data : DataType) -> boolean,
 	Update : (self : SpatialHashGrid<DataType>, Data : DataType, NewBox : Box.Box) -> (),
-	QueryBroad : (self : SpatialHashGrid<DataType>, QueryBox : Box.Box) -> { DataType },
-	Query : (self : SpatialHashGrid<DataType>, QueryBox : Box.Box) -> { DataType },
-	QueryExact : (self : SpatialHashGrid<DataType>, QueryBox : Box.Box) -> { DataType },
+	QueryBroad : (self : SpatialHashGrid<DataType>, QueryBox : Box.Box, IgnoreData : DataType?) -> { DataType },
+	Query : (self : SpatialHashGrid<DataType>, QueryBox : Box.Box, IgnoreData : DataType?) -> { DataType },
+	QueryExact : (self : SpatialHashGrid<DataType>, QueryBox : Box.Box, IgnoreData : DataType?) -> { DataType },
 	Clear : (self : SpatialHashGrid<DataType>) -> (),
 	GetCellCount : (self : SpatialHashGrid<DataType>) -> number,
 }
@@ -59,9 +59,9 @@ type SpatialHashGridImplementation = {
 	Remove : <DataType>(self : SpatialHashGrid<DataType>, SourceBox : Box.Box, Data : DataType) -> boolean,
 	RemoveByData : <DataType>(self : SpatialHashGrid<DataType>, Data : DataType) -> boolean,
 	Update : <DataType>(self : SpatialHashGrid<DataType>, Data : DataType, NewBox : Box.Box) -> (),
-	QueryBroad : <DataType>(self : SpatialHashGrid<DataType>, QueryBox : Box.Box) -> { DataType },
-	Query : <DataType>(self : SpatialHashGrid<DataType>, QueryBox : Box.Box) -> { DataType },
-	QueryExact : <DataType>(self : SpatialHashGrid<DataType>, QueryBox : Box.Box) -> { DataType },
+	QueryBroad : <DataType>(self : SpatialHashGrid<DataType>, QueryBox : Box.Box, IgnoreData : DataType?) -> { DataType },
+	Query : <DataType>(self : SpatialHashGrid<DataType>, QueryBox : Box.Box, IgnoreData : DataType?) -> { DataType },
+	QueryExact : <DataType>(self : SpatialHashGrid<DataType>, QueryBox : Box.Box, IgnoreData : DataType?) -> { DataType },
 	Clear : <DataType>(self : SpatialHashGrid<DataType>) -> (),
 	GetCellCount : <DataType>(self : SpatialHashGrid<DataType>) -> number,
 }
@@ -324,7 +324,7 @@ function SpatialHashGrid:Update<DataType>(Data : DataType, NewBox : Box.Box)
 end
 
 @native
-function SpatialHashGrid:QueryBroad<DataType>(QueryBox : Box.Box) : { DataType }
+function SpatialHashGrid:QueryBroad<DataType>(QueryBox : Box.Box, IgnoreData : DataType?) : { DataType }
 	local CellSize : number = self.CellSize
 	local Minimum : Vector3 = QueryBox.AABBMin
 	local Maximum : Vector3 = QueryBox.AABBMax
@@ -361,7 +361,7 @@ function SpatialHashGrid:QueryBroad<DataType>(QueryBox : Box.Box) : { DataType }
 				if Cell ~= nil then
 					for Index : number = 1, #Cell do
 						local Entry : CellEntry<DataType> = Cell[Index]
-						if not Seen[Entry.Data] then
+						if Entry.Data ~= IgnoreData and not Seen[Entry.Data] then
 							Seen[Entry.Data] = true
 							VisitedCount += 1
 							Visited[VisitedCount] = Entry.Data
@@ -379,7 +379,7 @@ function SpatialHashGrid:QueryBroad<DataType>(QueryBox : Box.Box) : { DataType }
 end
 
 @native
-function SpatialHashGrid:Query<DataType>(QueryBox : Box.Box) : { DataType }
+function SpatialHashGrid:Query<DataType>(QueryBox : Box.Box, IgnoreData : DataType?) : { DataType }
 	local CellSize : number = self.CellSize
 	local Minimum : Vector3 = QueryBox.AABBMin
 	local Maximum : Vector3 = QueryBox.AABBMax
@@ -422,7 +422,7 @@ function SpatialHashGrid:Query<DataType>(QueryBox : Box.Box) : { DataType }
 				if Cell ~= nil then
 					for Index : number = 1, #Cell do
 						local Entry : CellEntry<DataType> = Cell[Index]
-						if not Seen[Entry.Data] then
+						if Entry.Data ~= IgnoreData and not Seen[Entry.Data] then
 							Seen[Entry.Data] = true
 							VisitedCount += 1
 							Visited[VisitedCount] = Entry.Data
@@ -449,7 +449,7 @@ function SpatialHashGrid:Query<DataType>(QueryBox : Box.Box) : { DataType }
 end
 
 @native
-function SpatialHashGrid:QueryExact<DataType>(QueryBox : Box.Box) : { DataType }
+function SpatialHashGrid:QueryExact<DataType>(QueryBox : Box.Box, IgnoreData : DataType?) : { DataType }
 	local CellSize : number = self.CellSize
 	local Minimum : Vector3 = QueryBox.AABBMin
 	local Maximum : Vector3 = QueryBox.AABBMax
@@ -499,7 +499,7 @@ function SpatialHashGrid:QueryExact<DataType>(QueryBox : Box.Box) : { DataType }
 				if Cell ~= nil then
 					for Index : number = 1, #Cell do
 						local Entry : CellEntry<DataType> = Cell[Index]
-						if not Seen[Entry.Data] then
+						if Entry.Data ~= IgnoreData and not Seen[Entry.Data] then
 							Seen[Entry.Data] = true
 							VisitedCount += 1
 							Visited[VisitedCount] = Entry.Data
