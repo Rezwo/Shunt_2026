@@ -46,6 +46,11 @@ export type BoundingVolumeHierarchy<DataType> = {
 	SubtreeCount : { number },
 }
 
+type RuntimeBoundingVolumeHierarchy<DataType> = BoundingVolumeHierarchy<DataType> & {
+	IndexStackPool : { { number } },
+	IndexStackPoolCount : number,
+}
+
 export type RaycastHit<DataType> = {
 	Data : DataType,
 	Distance : number,
@@ -117,6 +122,28 @@ end
 
 local function CreateQueryStack(NodeCount : number) : { number }
 	return CreateIndexStack(max(1, NodeCount))
+end
+
+local function AcquireQueryStack<DataType>(Hierarchy : BoundingVolumeHierarchy<DataType>) : { number }
+	local RuntimeHierarchy : RuntimeBoundingVolumeHierarchy<DataType> = Hierarchy :: any
+	local PoolCount : number = RuntimeHierarchy.IndexStackPoolCount
+
+	if PoolCount > 0 then
+		local Pool : { { number } } = RuntimeHierarchy.IndexStackPool
+		local Stack : { number } = Pool[PoolCount]
+		Pool[PoolCount] = nil :: any
+		RuntimeHierarchy.IndexStackPoolCount = PoolCount - 1
+		return Stack
+	end
+
+	return CreateQueryStack(Hierarchy.NodeCount)
+end
+
+local function ReleaseQueryStack<DataType>(Hierarchy : BoundingVolumeHierarchy<DataType>, Stack : { number })
+	local RuntimeHierarchy : RuntimeBoundingVolumeHierarchy<DataType> = Hierarchy :: any
+	local NewPoolCount : number = RuntimeHierarchy.IndexStackPoolCount + 1
+	RuntimeHierarchy.IndexStackPoolCount = NewPoolCount
+	RuntimeHierarchy.IndexStackPool[NewPoolCount] = Stack
 end
 
 local function CalculateSurfaceArea(Minimum : vector, Maximum : vector) : number
@@ -252,7 +279,7 @@ function BoundingVolumeHierarchy.QueryExactBoxBox(
 
 	-- Query-local traversal scratch keeps nested or re-entrant queries on the
 	-- same hierarchy from clobbering each other through shared stack state.
-	local ExactQueryStack : { number } = CreateQueryStack(Hierarchy.NodeCount)
+	local ExactQueryStack : { number } = AcquireQueryStack(Hierarchy)
 	local StackPointer : number = 1
 	ExactQueryStack[1] = 1
 
@@ -313,6 +340,7 @@ function BoundingVolumeHierarchy.QueryExactBoxBox(
 		end
 	end
 
+	ReleaseQueryStack(Hierarchy, ExactQueryStack)
 	return Results
 end
 
@@ -322,13 +350,15 @@ function BoundingVolumeHierarchy.Build<DataType>(
 	local PrimitiveCount : number = #Primitives
 
 	if PrimitiveCount == 0 then
-		return {
+		return ({
 			Nodes = {},
 			Primitives = Primitives,
 			NodeCount = 0,
 			LeafCount = 0,
 			SubtreeCount = table_create(0) :: { number },
-		}
+			IndexStackPool = table_create(0) :: { { number } },
+			IndexStackPoolCount = 0,
+		} :: any) :: RuntimeBoundingVolumeHierarchy<DataType>
 	end
 
 	local BuildStackCapacity : number = max(2, PrimitiveCount * 2)
@@ -528,13 +558,15 @@ function BoundingVolumeHierarchy.Build<DataType>(
 		LeftEntry.EndIndex = MiddleIndex
 	end
 
-	return {
+	return ({
 		Nodes = Nodes,
 		Primitives = Primitives,
 		NodeCount = NodeCount,
 		LeafCount = LeafCount,
 		SubtreeCount = table_create(NodeCount) :: { number },
-	}
+		IndexStackPool = { CreateQueryStack(NodeCount) },
+		IndexStackPoolCount = 1,
+	} :: any) :: RuntimeBoundingVolumeHierarchy<DataType>
 end
 
 function BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox<DataType>(
@@ -553,7 +585,7 @@ function BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox<DataType>(
 	local Primitives : { Primitive<DataType> } = Hierarchy.Primitives
 
 	local StackPointer : number = 1
-	local TraversalStack : { number } = CreateQueryStack(Hierarchy.NodeCount)
+	local TraversalStack : { number } = AcquireQueryStack(Hierarchy)
 	TraversalStack[1] = 1
 
 	while StackPointer > 0 do
@@ -588,6 +620,7 @@ function BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox<DataType>(
 		end
 	end
 
+	ReleaseQueryStack(Hierarchy, TraversalStack)
 	return Results
 end
 
@@ -608,7 +641,7 @@ function BoundingVolumeHierarchy.QuerySphere<DataType>(
 	local RadiusSquared : number = Radius * Radius
 
 	local StackPointer : number = 1
-	local TraversalStack : { number } = CreateQueryStack(Hierarchy.NodeCount)
+	local TraversalStack : { number } = AcquireQueryStack(Hierarchy)
 	TraversalStack[1] = 1
 
 	while StackPointer > 0 do
@@ -651,6 +684,7 @@ function BoundingVolumeHierarchy.QuerySphere<DataType>(
 		end
 	end
 
+	ReleaseQueryStack(Hierarchy, TraversalStack)
 	return Results
 end
 
@@ -669,7 +703,7 @@ function BoundingVolumeHierarchy.QueryPoint<DataType>(
 	local Primitives : { Primitive<DataType> } = Hierarchy.Primitives
 
 	local StackPointer : number = 1
-	local TraversalStack : { number } = CreateQueryStack(Hierarchy.NodeCount)
+	local TraversalStack : { number } = AcquireQueryStack(Hierarchy)
 	TraversalStack[1] = 1
 
 	while StackPointer > 0 do
@@ -704,6 +738,7 @@ function BoundingVolumeHierarchy.QueryPoint<DataType>(
 		end
 	end
 
+	ReleaseQueryStack(Hierarchy, TraversalStack)
 	return Results
 end
 
@@ -734,7 +769,7 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 	local HitDistance : number = 0
 
 	local StackPointer : number = 1
-	local TraversalStack : { number } = CreateQueryStack(Hierarchy.NodeCount)
+	local TraversalStack : { number } = AcquireQueryStack(Hierarchy)
 	TraversalStack[1] = 1
 
 	while StackPointer > 0 do
@@ -818,6 +853,7 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 		end
 	end
 
+	ReleaseQueryStack(Hierarchy, TraversalStack)
 	if HitData == nil then
 		return nil
 	end
@@ -851,7 +887,7 @@ function BoundingVolumeHierarchy.RaycastAll<DataType>(
 	)
 
 	local StackPointer : number = 1
-	local RaycastAllTraversalStack : { number } = CreateQueryStack(Hierarchy.NodeCount)
+	local RaycastAllTraversalStack : { number } = AcquireQueryStack(Hierarchy)
 	RaycastAllTraversalStack[1] = 1
 
 	while StackPointer > 0 do
@@ -902,6 +938,7 @@ function BoundingVolumeHierarchy.RaycastAll<DataType>(
 		table_sort(Results, RaycastHitLessThan)
 	end
 
+	ReleaseQueryStack(Hierarchy, RaycastAllTraversalStack)
 	return Results
 end
 
