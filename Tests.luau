@@ -247,6 +247,36 @@ local function SweepAndPruneIncrementalParityRegression()
 	end
 end
 
+local function SweepAndPrunePairKeySafetyRegression()
+	local UnsafeNextId : number = 67108864
+	local BoxA = Collision.Box.New(CFrame.new(0, 0, 0), Vector3.new(4, 4, 4))
+
+	local OverflowBroadPhase = Collision.SweepAndPrune.New()
+	local OverflowData : any = OverflowBroadPhase
+	OverflowData.NextId = UnsafeNextId
+
+	local OverflowOk : boolean, OverflowError = pcall(function()
+		OverflowBroadPhase:Insert(BoxA, "Overflow")
+	end)
+	Assert(not OverflowOk, "SweepAndPrune should fail loudly once ids exceed the safe Cantor-pair range")
+	Assert(
+		string.find(tostring(OverflowError), "safe Cantor-pair id range", 1, true) ~= nil,
+		"precision guard should explain why the insert failed"
+	)
+
+	local RecycledBroadPhase = Collision.SweepAndPrune.New()
+	local RecycledData : any = RecycledBroadPhase
+	RecycledData.NextId = UnsafeNextId
+	RecycledData.FreeIds[1] = 12
+
+	local RecycledOk : boolean, RecycledError = pcall(function()
+		RecycledBroadPhase:Insert(BoxA, "Recycled")
+	end)
+	Assert(RecycledOk, `recycled ids should be consumed before NextId overflow ({tostring(RecycledError)})`)
+	Assert((RecycledData.Records["Recycled"] :: any).Id == 12, "recycled insert should reuse the available free id")
+	Assert(RecycledData.NextId == UnsafeNextId, "recycled insert should not advance NextId")
+end
+
 local function SpatialHashGridRegression()
 	local Grid = Collision.SpatialHashGrid.New(5)
 
@@ -380,6 +410,40 @@ local function BoundingVolumeHierarchyAgreement()
 	local Empty = Collision.BuildBoundingVolumeHierarchyFromBoxes(EmptyBoxes)
 	local EmptyStats = Collision.BoundingVolumeHierarchy.GetStatistics(Empty)
 	Assert(EmptyStats.NodeCount == 0 and EmptyStats.LeafCount == 0, "empty BVH statistics should be valid")
+end
+
+local function BoundingVolumeHierarchyNoSharedTraversalStateRegression()
+	local Boxes = {
+		Collision.Box.New(CFrame.new(0, 0, 0), Vector3.new(4, 4, 4)),
+		Collision.Box.New(CFrame.new(6, 0, 0), Vector3.new(4, 4, 4)),
+		Collision.Box.New(CFrame.new(12, 0, 0), Vector3.new(4, 4, 4)),
+	}
+
+	local Hierarchy = Collision.BuildBoundingVolumeHierarchyFromBoxes(Boxes)
+	local RawHierarchy : any = Hierarchy
+
+	Assert(RawHierarchy.TraversalStack == nil, "BVH should not keep a shared AABB traversal stack on the hierarchy")
+	Assert(RawHierarchy.SphereTraversalStack == nil, "BVH should not keep a shared sphere traversal stack on the hierarchy")
+	Assert(RawHierarchy.PointTraversalStack == nil, "BVH should not keep a shared point traversal stack on the hierarchy")
+	Assert(RawHierarchy.RaycastTraversalStack == nil, "BVH should not keep a shared raycast traversal stack on the hierarchy")
+	Assert(RawHierarchy.RaycastAllTraversalStack == nil, "BVH should not keep a shared raycast-all traversal stack on the hierarchy")
+	Assert(RawHierarchy.ExactQueryStack == nil, "BVH should not keep a shared exact-query traversal stack on the hierarchy")
+
+	local QueryBox = Collision.Box.New(CFrame.new(0, 0, 0), Vector3.new(8, 8, 8))
+	local BroadResults = Collision.QueryBoundingVolumeHierarchyBroadPhase(Hierarchy, QueryBox)
+	Assert(#BroadResults >= 2, "BVH broad-phase query should still work after removing shared traversal scratch")
+
+	local SphereResults = Collision.QueryBoundingVolumeHierarchyWithSphere(Hierarchy, Vector3.new(0, 0, 0), 6)
+	Assert(#SphereResults >= 1, "BVH sphere query should still work after removing shared traversal scratch")
+
+	local PointResults = Collision.QueryBoundingVolumeHierarchyWithPoint(Hierarchy, Vector3.new(0, 0, 0))
+	Assert(#PointResults >= 1, "BVH point query should still work after removing shared traversal scratch")
+
+	local Hit = Collision.RaycastAgainstBoundingVolumeHierarchy(Hierarchy, Vector3.new(-20, 0, 0), Vector3.xAxis, 40)
+	Assert(Hit ~= nil and (Hit :: any).Data == Boxes[1], "BVH raycast should still work after removing shared traversal scratch")
+
+	local AllHits = Collision.RaycastAllAgainstBoundingVolumeHierarchy(Hierarchy, Vector3.new(-20, 0, 0), Vector3.xAxis, 40)
+	Assert(#AllHits == 3, "BVH raycast-all should still return every forward hit after removing shared traversal scratch")
 end
 
 local function BoundingVolumeHierarchyRaycastAgreement()
@@ -643,8 +707,10 @@ local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "SweepAndPruneBatchRegression", Run = SweepAndPruneBatchRegression },
 	{ Name = "SweepAndPruneDeterministicOrderingRegression", Run = SweepAndPruneDeterministicOrderingRegression },
 	{ Name = "SweepAndPruneIncrementalParityRegression", Run = SweepAndPruneIncrementalParityRegression },
+	{ Name = "SweepAndPrunePairKeySafetyRegression", Run = SweepAndPrunePairKeySafetyRegression },
 	{ Name = "SpatialHashGridRegression", Run = SpatialHashGridRegression },
 	{ Name = "BoundingVolumeHierarchyAgreement", Run = BoundingVolumeHierarchyAgreement },
+	{ Name = "BoundingVolumeHierarchyNoSharedTraversalStateRegression", Run = BoundingVolumeHierarchyNoSharedTraversalStateRegression },
 	{ Name = "BoundingVolumeHierarchyRaycastAgreement", Run = BoundingVolumeHierarchyRaycastAgreement },
 	{ Name = "BoundingVolumeHierarchyRaycastMaximumDistanceRegression", Run = BoundingVolumeHierarchyRaycastMaximumDistanceRegression },
 	{ Name = "BoundingVolumeHierarchyLargeQueryRegression", Run = BoundingVolumeHierarchyLargeQueryRegression },

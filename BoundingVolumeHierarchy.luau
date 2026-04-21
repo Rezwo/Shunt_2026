@@ -43,12 +43,6 @@ export type BoundingVolumeHierarchy<DataType> = {
 	Primitives : { Primitive<DataType> },
 	NodeCount : number,
 	LeafCount : number,
-	TraversalStack : { number },
-	SphereTraversalStack : { number },
-	PointTraversalStack : { number },
-	RaycastTraversalStack : { number },
-	RaycastAllTraversalStack : { number },
-	ExactQueryStack : { number },
 	SubtreeCount : { number },
 }
 
@@ -119,6 +113,10 @@ end
 
 local function CreateIndexStack(Capacity : number) : { number }
 	return table_create(Capacity) :: { number }
+end
+
+local function CreateQueryStack(NodeCount : number) : { number }
+	return CreateIndexStack(max(1, NodeCount))
 end
 
 local function CalculateSurfaceArea(Minimum : vector, Maximum : vector) : number
@@ -254,7 +252,9 @@ function BoundingVolumeHierarchy.QueryExactBoxBox(
 	local Nodes : { Node } = Hierarchy.Nodes
 	local Primitives : { Primitive<Box.Box> } = Hierarchy.Primitives
 
-	local ExactQueryStack : { number } = Hierarchy.ExactQueryStack
+	-- Query-local traversal scratch keeps nested or re-entrant queries on the
+	-- same hierarchy from clobbering each other through shared stack state.
+	local ExactQueryStack : { number } = CreateQueryStack(Hierarchy.NodeCount)
 	local StackPointer : number = 1
 	ExactQueryStack[1] = 1
 
@@ -329,12 +329,6 @@ function BoundingVolumeHierarchy.Build<DataType>(
 			Primitives = Primitives,
 			NodeCount = 0,
 			LeafCount = 0,
-			TraversalStack = CreateIndexStack(0),
-			SphereTraversalStack = CreateIndexStack(0),
-			PointTraversalStack = CreateIndexStack(0),
-			RaycastTraversalStack = CreateIndexStack(0),
-			RaycastAllTraversalStack = CreateIndexStack(0),
-			ExactQueryStack = CreateIndexStack(0),
 			SubtreeCount = table_create(0) :: { number },
 		}
 	end
@@ -536,19 +530,11 @@ function BoundingVolumeHierarchy.Build<DataType>(
 		LeftEntry.EndIndex = MiddleIndex
 	end
 
-	local TraversalStackCapacity : number = max(64, NodeCount)
-
 	return {
 		Nodes = Nodes,
 		Primitives = Primitives,
 		NodeCount = NodeCount,
 		LeafCount = LeafCount,
-		TraversalStack = CreateIndexStack(TraversalStackCapacity),
-		SphereTraversalStack = CreateIndexStack(TraversalStackCapacity),
-		PointTraversalStack = CreateIndexStack(TraversalStackCapacity),
-		RaycastTraversalStack = CreateIndexStack(TraversalStackCapacity),
-		RaycastAllTraversalStack = CreateIndexStack(TraversalStackCapacity),
-		ExactQueryStack = CreateIndexStack(TraversalStackCapacity),
 		SubtreeCount = table_create(NodeCount) :: { number },
 	}
 end
@@ -569,7 +555,7 @@ function BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox<DataType>(
 	local Primitives : { Primitive<DataType> } = Hierarchy.Primitives
 
 	local StackPointer : number = 1
-	local TraversalStack : { number } = Hierarchy.TraversalStack
+	local TraversalStack : { number } = CreateQueryStack(Hierarchy.NodeCount)
 	TraversalStack[1] = 1
 
 	while StackPointer > 0 do
@@ -624,7 +610,7 @@ function BoundingVolumeHierarchy.QuerySphere<DataType>(
 	local RadiusSquared : number = Radius * Radius
 
 	local StackPointer : number = 1
-	local TraversalStack : { number } = Hierarchy.SphereTraversalStack
+	local TraversalStack : { number } = CreateQueryStack(Hierarchy.NodeCount)
 	TraversalStack[1] = 1
 
 	while StackPointer > 0 do
@@ -685,7 +671,7 @@ function BoundingVolumeHierarchy.QueryPoint<DataType>(
 	local Primitives : { Primitive<DataType> } = Hierarchy.Primitives
 
 	local StackPointer : number = 1
-	local TraversalStack : { number } = Hierarchy.PointTraversalStack
+	local TraversalStack : { number } = CreateQueryStack(Hierarchy.NodeCount)
 	TraversalStack[1] = 1
 
 	while StackPointer > 0 do
@@ -745,7 +731,7 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 	local HitDistance : number = 0
 
 	local StackPointer : number = 1
-	local TraversalStack : { number } = Hierarchy.RaycastTraversalStack
+	local TraversalStack : { number } = CreateQueryStack(Hierarchy.NodeCount)
 	TraversalStack[1] = 1
 
 	while StackPointer > 0 do
@@ -854,7 +840,7 @@ function BoundingVolumeHierarchy.RaycastAll<DataType>(
 	local Limit : number = MaximumDistance or huge
 
 	local StackPointer : number = 1
-	local RaycastAllTraversalStack : { number } = Hierarchy.RaycastAllTraversalStack
+	local RaycastAllTraversalStack : { number } = CreateQueryStack(Hierarchy.NodeCount)
 	RaycastAllTraversalStack[1] = 1
 
 	while StackPointer > 0 do

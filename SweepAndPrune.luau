@@ -79,6 +79,9 @@ local AXIS_MASK_X : number = 1
 local AXIS_MASK_Y : number = 2
 local AXIS_MASK_Z : number = 4
 local FULL_OVERLAP_MASK : number = AXIS_MASK_X + AXIS_MASK_Y + AXIS_MASK_Z
+-- Cantor pairing must stay within exact IEEE-754 integer precision. With both
+-- ids capped at 2^26 - 1, the largest generated pair key remains below 2^53.
+local MAX_SAFE_SWEEP_ID : number = 67108863
 
 local function CantorPair(A : number, B : number) : number
 	return (A + B) * (A + B + 1) / 2 + B
@@ -389,6 +392,10 @@ function SweepAndPrune:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
 		Id = FreeIds[FreeCount]
 		FreeIds[FreeCount] = nil
 	else
+		assert(
+			self.NextId <= MAX_SAFE_SWEEP_ID,
+			"SweepAndPrune exhausted the safe Cantor-pair id range; clear or recreate the broad phase to reset ids"
+		)
 		Id = self.NextId
 		self.NextId = Id + 1
 	end
