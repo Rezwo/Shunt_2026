@@ -46,6 +46,10 @@ export type BoundingVolumeHierarchy<DataType> = {
 	Primitives : { Primitive<DataType> },
 	NodeCount : number,
 	LeafCount : number,
+	TraversalStack : { number },
+	RaycastAllTraversalStack : { number },
+	ExactQueryStack : { number },
+	SubtreeCount : { number },
 }
 
 export type RaycastHit<DataType> = {
@@ -85,8 +89,6 @@ local BuildStack : { BuildStackEntry } = table_create(128) :: { BuildStackEntry 
 local BinCounts : { number } = table_create(BIN_COUNT) :: { number }
 local BinBoundingBoxMinimum : { vector } = table_create(BIN_COUNT) :: { vector }
 local BinBoundingBoxMaximum : { vector } = table_create(BIN_COUNT) :: { vector }
-local TraversalStack : { number } = table_create(64) :: { number }
-local RaycastAllTraversalStack : { number } = table_create(64) :: { number }
 
 local function CalculateSurfaceArea(Minimum : vector, Maximum : vector) : number
 	local Extent : vector = Maximum - Minimum
@@ -154,6 +156,7 @@ function BoundingVolumeHierarchy.QueryExactBoxBox<DataType>(
 	local Nodes : { Node } = Hierarchy.Nodes
 	local Primitives : { Primitive<DataType> } = Hierarchy.Primitives
 
+	local ExactQueryStack : { number } = Hierarchy.ExactQueryStack
 	local StackPointer : number = 1
 	ExactQueryStack[1] = 1
 
@@ -440,6 +443,10 @@ function BoundingVolumeHierarchy.Build<DataType>(
 		Primitives = Primitives,
 		NodeCount = NodeCount,
 		LeafCount = LeafCount,
+		TraversalStack = table_create(64) :: { number },
+		RaycastAllTraversalStack = table_create(64) :: { number },
+		ExactQueryStack = table_create(64) :: { number },
+		SubtreeCount = table_create(NodeCount) :: { number },
 	}
 end
 
@@ -458,6 +465,7 @@ function BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox<DataType>(
 	local Primitives : { Primitive<DataType> } = Hierarchy.Primitives
 
 	local StackPointer : number = 1
+	local TraversalStack : { number } = Hierarchy.TraversalStack
 	TraversalStack[1] = 1
 
 	while StackPointer > 0 do
@@ -510,6 +518,7 @@ function BoundingVolumeHierarchy.QuerySphere<DataType>(
 	local RadiusSquared : number = Radius * Radius
 
 	local StackPointer : number = 1
+	local TraversalStack : { number } = Hierarchy.TraversalStack
 	TraversalStack[1] = 1
 
 	while StackPointer > 0 do
@@ -568,6 +577,7 @@ function BoundingVolumeHierarchy.QueryPoint<DataType>(
 	local Primitives : { Primitive<DataType> } = Hierarchy.Primitives
 
 	local StackPointer : number = 1
+	local TraversalStack : { number } = Hierarchy.TraversalStack
 	TraversalStack[1] = 1
 
 	while StackPointer > 0 do
@@ -628,6 +638,7 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 	local Result : RaycastHit<DataType>? = nil
 
 	local StackPointer : number = 1
+	local TraversalStack : { number } = Hierarchy.TraversalStack
 	TraversalStack[1] = 1
 
 	while StackPointer > 0 do
@@ -724,6 +735,7 @@ function BoundingVolumeHierarchy.RaycastAll<DataType>(
 	)
 
 	local StackPointer : number = 1
+	local RaycastAllTraversalStack : { number } = Hierarchy.RaycastAllTraversalStack
 	RaycastAllTraversalStack[1] = 1
 
 	while StackPointer > 0 do
@@ -898,7 +910,7 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 		return
 	end
 
-	local SubtreeCount : { number } = table_create(NodeCount) :: { number }
+	local SubtreeCount : { number } = Hierarchy.SubtreeCount
 
 	for Index : number = NodeCount, 1, -1 do
 		local N : Node = Nodes[Index]

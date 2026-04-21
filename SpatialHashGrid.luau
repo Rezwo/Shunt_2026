@@ -14,9 +14,10 @@ local vector_dot : (vector, vector) -> number = vector.dot
 local SeenBuffer : { [any] : boolean } = {}
 local VisitedBuffer : { any } = {}
 
-local CellOffset : number = 4096
-local CellRange : number = 8192
-local CellRange2 : number = CellRange * CellRange
+local HASH_PRIME_X : number = 73856093
+local HASH_PRIME_Y : number = 19349663
+local HASH_PRIME_Z : number = 83492791
+local HASH_MOD : number = 1000003
 
 type CellKey = number
 
@@ -54,13 +55,18 @@ local SpatialHashGrid : SpatialHashGridImplementation = {} :: SpatialHashGridImp
 SpatialHashGrid.__index = SpatialHashGrid
 
 local function GenerateCellKey(CellX : number, CellY : number, CellZ : number) : CellKey
-	return (CellX + CellOffset) + (CellY + CellOffset) * CellRange + (CellZ + CellOffset) * CellRange2
+	local HashX : number = CellX * HASH_PRIME_X
+	local HashY : number = CellY * HASH_PRIME_Y
+	local HashZ : number = CellZ * HASH_PRIME_Z
+	local Combined : number = bit32.bxor(bit32.bxor(HashX, HashY), HashZ)
+	return Combined % HASH_MOD
 end
 
 function SpatialHashGrid.New<DataType>(CellSize : number) : SpatialHashGrid<DataType>
 	local self = setmetatable({}, SpatialHashGrid) :: any
 	self.CellSize = CellSize
 	self.Cells = {}
+	self.CellCount = 0
 	return self
 end
 
@@ -86,6 +92,7 @@ function SpatialHashGrid:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
 
 				if Cell == nil then
 					self.Cells[Key] = { Entry }
+					self.CellCount += 1
 				else
 					table_insert(Cell, Entry)
 				end
@@ -124,6 +131,7 @@ function SpatialHashGrid:Remove<DataType>(SourceBox : Box.Box, Data : DataType) 
 
 					if #Cell == 0 then
 						self.Cells[Key] = nil
+						self.CellCount -= 1
 					end
 				end
 			end
@@ -265,14 +273,11 @@ end
 
 function SpatialHashGrid:Clear<DataType>()
 	table_clear(self.Cells)
+	self.CellCount = 0
 end
 
 function SpatialHashGrid:GetCellCount<DataType>() : number
-	local Count : number = 0
-	for _ in self.Cells do
-		Count += 1
-	end
-	return Count
+	return self.CellCount
 end
 
 return SpatialHashGrid

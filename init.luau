@@ -15,6 +15,7 @@ local TypeGuards = require(script.TypeGuards)
 local CollisionResult = require(script.CollisionResult)
 local PriorityQueue = require(script.PriorityQueue)
 local SweepAndPrune = require(script.SweepAndPrune)
+local GJK = require(script.GJK)
 local Debug = require(script.Debug)
 
 local sqrt : (number) -> number = math.sqrt
@@ -81,6 +82,9 @@ export type CollisionResult = CollisionResult.CollisionResult
 export type ShapeRaycastResult = CollisionResult.ShapeRaycastResult
 export type PriorityQueue<T> = PriorityQueue.PriorityQueue<T>
 export type SweepAndPrune<DataType> = SweepAndPrune.SweepAndPrune<DataType>
+export type GJKSupportFunction = GJK.SupportFunction
+export type GJKResult = GJK.GJKResult
+export type GJKEPAResult = GJK.EPAResult
 
 local Collision = {}
 
@@ -97,6 +101,7 @@ Collision.TypeGuards = TypeGuards
 Collision.CollisionResult = CollisionResult
 Collision.PriorityQueue = PriorityQueue
 Collision.SweepAndPrune = SweepAndPrune
+Collision.GJK = GJK
 Collision.Debug = Debug
 
 function Collision.TestBoxAgainstBox(BoxA : Box, BoxB : Box) : boolean
@@ -284,40 +289,47 @@ function Collision.TestCapsuleAgainstBox(TargetCapsule : Capsule, TargetBox : Bo
 	local LocalPointB : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, TargetCapsule.PointB)
 	local HalfSize : Vector3 = TargetBox.Size * 0.5
 
-	local MinDistanceSquared : number = huge
-	local NumSamples : number = 8
+	local SegDirX : number = LocalPointB.X - LocalPointA.X
+	local SegDirY : number = LocalPointB.Y - LocalPointA.Y
+	local SegDirZ : number = LocalPointB.Z - LocalPointA.Z
+	local SegLenSq : number = SegDirX * SegDirX + SegDirY * SegDirY + SegDirZ * SegDirZ
 
-	for Index = 0, NumSamples do
-		local T : number = Index / NumSamples
-		local PointOnAxis : Vector3 = LocalPointA:Lerp(LocalPointB, T)
+	local SegPX : number = LocalPointA.X
+	local SegPY : number = LocalPointA.Y
+	local SegPZ : number = LocalPointA.Z
 
-		local ClosestX : number = clamp(PointOnAxis.X, -HalfSize.X, HalfSize.X)
-		local ClosestY : number = clamp(PointOnAxis.Y, -HalfSize.Y, HalfSize.Y)
-		local ClosestZ : number = clamp(PointOnAxis.Z, -HalfSize.Z, HalfSize.Z)
-
-		local DX : number = PointOnAxis.X - ClosestX
-		local DY : number = PointOnAxis.Y - ClosestY
-		local DZ : number = PointOnAxis.Z - ClosestZ
-		local DistanceSquared : number = DX * DX + DY * DY + DZ * DZ
-
-		if DistanceSquared < MinDistanceSquared then
-			MinDistanceSquared = DistanceSquared
-		end
+	if SegLenSq >= 1e-10 then
+		local T : number = -(LocalPointA.X * SegDirX + LocalPointA.Y * SegDirY + LocalPointA.Z * SegDirZ) / SegLenSq
+		if T < 0 then T = 0 elseif T > 1 then T = 1 end
+		SegPX = LocalPointA.X + SegDirX * T
+		SegPY = LocalPointA.Y + SegDirY * T
+		SegPZ = LocalPointA.Z + SegDirZ * T
 	end
 
-	local ClosestToCenter : Vector3, _ = GeometryUtilities.ClosestPointOnSegmentToPoint(LocalPointA, LocalPointB, Vector3_zero)
-	local ClosestX : number = clamp(ClosestToCenter.X, -HalfSize.X, HalfSize.X)
-	local ClosestY : number = clamp(ClosestToCenter.Y, -HalfSize.Y, HalfSize.Y)
-	local ClosestZ : number = clamp(ClosestToCenter.Z, -HalfSize.Z, HalfSize.Z)
-	local DX : number = ClosestToCenter.X - ClosestX
-	local DY : number = ClosestToCenter.Y - ClosestY
-	local DZ : number = ClosestToCenter.Z - ClosestZ
-	local DistanceSquared : number = DX * DX + DY * DY + DZ * DZ
-	if DistanceSquared < MinDistanceSquared then
-		MinDistanceSquared = DistanceSquared
+	local BoxPX : number = clamp(SegPX, -HalfSize.X, HalfSize.X)
+	local BoxPY : number = clamp(SegPY, -HalfSize.Y, HalfSize.Y)
+	local BoxPZ : number = clamp(SegPZ, -HalfSize.Z, HalfSize.Z)
+
+	if SegLenSq >= 1e-10 then
+		local DX : number = BoxPX - LocalPointA.X
+		local DY : number = BoxPY - LocalPointA.Y
+		local DZ : number = BoxPZ - LocalPointA.Z
+		local T : number = (DX * SegDirX + DY * SegDirY + DZ * SegDirZ) / SegLenSq
+		if T < 0 then T = 0 elseif T > 1 then T = 1 end
+		SegPX = LocalPointA.X + SegDirX * T
+		SegPY = LocalPointA.Y + SegDirY * T
+		SegPZ = LocalPointA.Z + SegDirZ * T
 	end
 
-	return MinDistanceSquared <= TargetCapsule.Radius * TargetCapsule.Radius
+	BoxPX = clamp(SegPX, -HalfSize.X, HalfSize.X)
+	BoxPY = clamp(SegPY, -HalfSize.Y, HalfSize.Y)
+	BoxPZ = clamp(SegPZ, -HalfSize.Z, HalfSize.Z)
+
+	local FinalDX : number = SegPX - BoxPX
+	local FinalDY : number = SegPY - BoxPY
+	local FinalDZ : number = SegPZ - BoxPZ
+
+	return (FinalDX * FinalDX + FinalDY * FinalDY + FinalDZ * FinalDZ) <= TargetCapsule.Radius * TargetCapsule.Radius
 end
 
 function Collision.TestCylinderAgainstCylinder(CylinderA : Cylinder, CylinderB : Cylinder) : boolean
@@ -410,7 +422,7 @@ function Collision.TestCylinderAgainstCylinder(CylinderA : Cylinder, CylinderB :
 		end
 	end
 
-	return AxisDistanceSquared <= CombinedRadius * CombinedRadius
+	return false
 end
 
 function Collision.TestCylinderAgainstCapsule(TargetCylinder : Cylinder, TargetCapsule : Capsule) : boolean
@@ -453,74 +465,63 @@ function Collision.TestCylinderAgainstBox(TargetCylinder : Cylinder, TargetBox :
 
 	local LocalPointA : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, TargetCylinder.PointA)
 	local LocalPointB : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, TargetCylinder.PointB)
-	local LocalAxisDir : Vector3 = VectorToObjectSpace(TargetBox.CoordinateFrame, TargetCylinder.AxisDirection)
 	local HalfSize : Vector3 = TargetBox.Size * 0.5
 	local Radius : number = TargetCylinder.Radius
 	local RadiusSq : number = Radius * Radius
 
-	local function IsPointNearBox(Point : Vector3) : boolean
-		local ClosestX : number = clamp(Point.X, -HalfSize.X, HalfSize.X)
-		local ClosestY : number = clamp(Point.Y, -HalfSize.Y, HalfSize.Y)
-		local ClosestZ : number = clamp(Point.Z, -HalfSize.Z, HalfSize.Z)
+	-- Analytical 2-iteration segment-to-AABB closest point (same as capsule test)
+	local SegDirX : number = LocalPointB.X - LocalPointA.X
+	local SegDirY : number = LocalPointB.Y - LocalPointA.Y
+	local SegDirZ : number = LocalPointB.Z - LocalPointA.Z
+	local SegLenSq : number = SegDirX * SegDirX + SegDirY * SegDirY + SegDirZ * SegDirZ
 
-		local DX : number = Point.X - ClosestX
-		local DY : number = Point.Y - ClosestY
-		local DZ : number = Point.Z - ClosestZ
-		local DistanceSquared : number = DX * DX + DY * DY + DZ * DZ
+	local SegPX : number = LocalPointA.X
+	local SegPY : number = LocalPointA.Y
+	local SegPZ : number = LocalPointA.Z
 
-		return DistanceSquared <= RadiusSq
+	if SegLenSq >= 1e-10 then
+		local T : number = -(LocalPointA.X * SegDirX + LocalPointA.Y * SegDirY + LocalPointA.Z * SegDirZ) / SegLenSq
+		if T < 0 then T = 0 elseif T > 1 then T = 1 end
+		SegPX = LocalPointA.X + SegDirX * T
+		SegPY = LocalPointA.Y + SegDirY * T
+		SegPZ = LocalPointA.Z + SegDirZ * T
 	end
 
-	local NumAxisSamples : number = 8
-	for Index = 0, NumAxisSamples do
-		local T : number = Index / NumAxisSamples
-		local PointOnAxis : Vector3 = LocalPointA:Lerp(LocalPointB, T)
-		if IsPointNearBox(PointOnAxis) then
-			return true
-		end
+	local BoxPX : number = clamp(SegPX, -HalfSize.X, HalfSize.X)
+	local BoxPY : number = clamp(SegPY, -HalfSize.Y, HalfSize.Y)
+	local BoxPZ : number = clamp(SegPZ, -HalfSize.Z, HalfSize.Z)
+
+	if SegLenSq >= 1e-10 then
+		local DX : number = BoxPX - LocalPointA.X
+		local DY : number = BoxPY - LocalPointA.Y
+		local DZ : number = BoxPZ - LocalPointA.Z
+		local T : number = (DX * SegDirX + DY * SegDirY + DZ * SegDirZ) / SegLenSq
+		if T < 0 then T = 0 elseif T > 1 then T = 1 end
+		SegPX = LocalPointA.X + SegDirX * T
+		SegPY = LocalPointA.Y + SegDirY * T
+		SegPZ = LocalPointA.Z + SegDirZ * T
 	end
 
-	local NumCircleSamples : number = 8
-	local LocalAxisDirVec : vector = ToNativeVector(LocalAxisDir)
-	local Perp1Vec : vector = vector_cross(LocalAxisDirVec, ToNativeVector(Vector3_xAxis))
-	local Perp1MagSq : number = vector_dot(Perp1Vec, Perp1Vec)
-	if Perp1MagSq < 0.01 then
-		Perp1Vec = vector_cross(LocalAxisDirVec, ToNativeVector(Vector3_zAxis))
-		Perp1MagSq = vector_dot(Perp1Vec, Perp1Vec)
-	end
-	local Perp1Mag : number = sqrt(Perp1MagSq)
-	Perp1Vec = Perp1Vec / Perp1Mag
-	local Perp2Vec : vector = vector_cross(LocalAxisDirVec, Perp1Vec)
-	local Perp2Mag : number = vector_magnitude(Perp2Vec)
-	Perp2Vec = Perp2Vec / Perp2Mag
+	BoxPX = clamp(SegPX, -HalfSize.X, HalfSize.X)
+	BoxPY = clamp(SegPY, -HalfSize.Y, HalfSize.Y)
+	BoxPZ = clamp(SegPZ, -HalfSize.Z, HalfSize.Z)
 
-	for CircleIndex = 0, NumCircleSamples - 1 do
-		local Angle : number = (CircleIndex / NumCircleSamples) * pi * 2
-		local OffsetX : number = cos(Angle) * Radius
-		local OffsetZ : number = sin(Angle) * Radius
-		local Offset : Vector3 = Vector3_new(
-			Perp1Vec.x * OffsetX + Perp2Vec.x * OffsetZ,
-			Perp1Vec.y * OffsetX + Perp2Vec.y * OffsetZ,
-			Perp1Vec.z * OffsetX + Perp2Vec.z * OffsetZ
-		)
-
-		if IsPointNearBox(LocalPointA + Offset) then
-			return true
-		end
-		if IsPointNearBox(LocalPointB + Offset) then
-			return true
-		end
+	local FDX : number = SegPX - BoxPX
+	local FDY : number = SegPY - BoxPY
+	local FDZ : number = SegPZ - BoxPZ
+	if (FDX * FDX + FDY * FDY + FDZ * FDZ) <= RadiusSq then
+		return true
 	end
 
+	-- Box vertex to cylinder surface check (analytical, no iteration)
+	local CylPA : Vector3 = TargetCylinder.PointA
+	local CylPB : Vector3 = TargetCylinder.PointB
 	for _, Vertex in TargetBox.Vertices do
-		local ClosestOnCylinder : Vector3, _, _ = GeometryUtilities.ClosestPointOnCylinderToPoint(
-			TargetCylinder.PointA,
-			TargetCylinder.PointB,
-			TargetCylinder.Radius,
-			Vertex
+		local ClosestOnCylinder : Vector3 = GeometryUtilities.ClosestPointOnCylinderToPoint(
+			CylPA, CylPB, Radius, Vertex
 		)
 		local Diff : vector = ToNativeVector(Vertex - ClosestOnCylinder)
-		if vector_dot(Diff, Diff) < 1e-6 then
+		if vector_dot(Diff, Diff) <= RadiusSq then
 			return true
 		end
 	end
@@ -659,10 +660,15 @@ function Collision.RaycastAgainstCapsule(
 					local Proj : number = vector_dot(HitVec, SegmentUnit)
 
 					if (CapCenter == SegmentA and Proj <= 0) or (CapCenter == SegmentB and Proj >= SegmentLength) then
-						if BestT == nil or T < BestT then
-							BestT = T
+						local HitToCapVec : vector = ToNativeVector(HitPoint - CapCenter)
+						local CapOutward : vector = if CapCenter == SegmentA then -SegmentUnit else SegmentUnit
+						if vector_dot(HitToCapVec, CapOutward) >= 0 then
+							if BestT == nil or T < BestT then
+								BestT = T
+							end
 						end
 					end
+				end
 				end
 			end
 		end
