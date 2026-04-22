@@ -761,6 +761,59 @@ local function ShapeCastAgainstBoundingVolumeHierarchyRegression()
 	Assert((OverlapHit :: any).Time == 0 and (OverlapHit :: any).Distance == 0, "start-overlap capsule cast should return immediate impact")
 end
 
+local function ShapeCastZeroDeltaRegression()
+	local Wall = Collision.Shape.Box(CFrame.new(5, 0, 0), Vector3.new(2, 8, 8))
+	local Hierarchy = Collision.BuildBoundingVolumeHierarchyFromBoxes({ Wall })
+	local MovingCapsule = Collision.Shape.Capsule(CFrame.new(0, 0, 0), 4, 1)
+
+	local Miss = Collision.CapsuleCastAgainstBoundingVolumeHierarchyBoxes(
+		Hierarchy,
+		MovingCapsule,
+		Vector3.zero
+	)
+	Assert(Miss == nil, "zero-delta cast without overlap should return nil")
+
+	local OverlapWall = Collision.Shape.Box(CFrame.new(0.5, 0, 0), Vector3.new(2, 8, 8))
+	local OverlapHierarchy = Collision.BuildBoundingVolumeHierarchyFromBoxes({ OverlapWall })
+	local OverlapHit = Collision.CapsuleCastAgainstBoundingVolumeHierarchyBoxes(
+		OverlapHierarchy,
+		MovingCapsule,
+		Vector3.zero
+	)
+	Assert(OverlapHit ~= nil, "zero-delta cast with overlap should return an immediate hit")
+	Assert((OverlapHit :: any).StartedOverlapping, "zero-delta overlap cast should set StartedOverlapping")
+	Assert((OverlapHit :: any).Time == 0 and (OverlapHit :: any).Distance == 0, "zero-delta overlap cast should be immediate")
+end
+
+local function ShapeCastBroadPhaseFalsePositiveRegression()
+	local CornerCandidate = Collision.Shape.Box(CFrame.new(5, 2.2, 2.2), Vector3.new(1.5, 1.5, 1.5))
+	local Hierarchy = Collision.BuildBoundingVolumeHierarchyFromBoxes({ CornerCandidate })
+	local MovingCapsule = Collision.Shape.Capsule(CFrame.new(0, 0, 0), 4, 1)
+
+	local Hit = Collision.CapsuleCastAgainstBoundingVolumeHierarchyBoxes(
+		Hierarchy,
+		MovingCapsule,
+		Vector3.new(10, 0, 0)
+	)
+	Assert(Hit == nil, "cast should reject BVH candidates that only overlap the swept AABB, not the actual swept shape")
+end
+
+local function ShapeCastClosestHitRegression()
+	local NearWall = Collision.Shape.Box(CFrame.new(4, 0, 0), Vector3.new(2, 8, 8))
+	local FarWall = Collision.Shape.Box(CFrame.new(8, 0, 0), Vector3.new(2, 8, 8))
+	local Hierarchy = Collision.BuildBoundingVolumeHierarchyFromBoxes({ FarWall, NearWall })
+	local MovingCapsule = Collision.Shape.Capsule(CFrame.new(0, 0, 0), 4, 1)
+
+	local Hit = Collision.CapsuleCastAgainstBoundingVolumeHierarchyBoxes(
+		Hierarchy,
+		MovingCapsule,
+		Vector3.new(12, 0, 0)
+	)
+	Assert(Hit ~= nil, "closest-hit regression expects a hit")
+	Assert((Hit :: any).Data == NearWall, "shape cast should choose the earliest candidate hit, not an arbitrary one")
+	Assert(math.abs((Hit :: any).Time - 0.25) < 2e-2, "closest-hit regression should return the near wall impact time")
+end
+
 local function SegmentConstructorRegression()
 	local Capsule = Collision.Capsule.FromPoints(Vector3.new(-5, 0, 0), Vector3.new(5, 0, 0), 1)
 	local Cylinder = Collision.Cylinder.FromPoints(Vector3.new(-5, 0, 0), Vector3.new(5, 0, 0), 1)
@@ -790,6 +843,9 @@ local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "RaycastDegenerateDirectionRegression", Run = RaycastDegenerateDirectionRegression },
 	{ Name = "RaycastCapsuleNearParallelRegression", Run = RaycastCapsuleNearParallelRegression },
 	{ Name = "ShapeCastAgainstBoundingVolumeHierarchyRegression", Run = ShapeCastAgainstBoundingVolumeHierarchyRegression },
+	{ Name = "ShapeCastZeroDeltaRegression", Run = ShapeCastZeroDeltaRegression },
+	{ Name = "ShapeCastBroadPhaseFalsePositiveRegression", Run = ShapeCastBroadPhaseFalsePositiveRegression },
+	{ Name = "ShapeCastClosestHitRegression", Run = ShapeCastClosestHitRegression },
 	{ Name = "SegmentConstructorRegression", Run = SegmentConstructorRegression },
 	{ Name = "RandomizedSweepBroadPhaseRegression", Run = RandomizedSweepBroadPhaseRegression },
 	{ Name = "RandomizedConvexParityRegression", Run = RandomizedConvexParityRegression },

@@ -303,6 +303,14 @@ local function CloneShape(TargetShape : ShapeModule.Shape) : ShapeModule.Shape
 	return ShapeModule.Sphere(TargetSphere.CoordinateFrame, TargetSphere.Radius)
 end
 
+local function AsBoxShape(TargetBox : Box) : ShapeModule.Shape
+	local TaggedBox : any = TargetBox
+	if TaggedBox.Kind == nil then
+		TaggedBox.Kind = "Box"
+	end
+	return TaggedBox :: ShapeModule.Shape
+end
+
 local function BuildShapeCastHit<DataType>(
 	Data : DataType,
 	Time : number,
@@ -1465,7 +1473,7 @@ function Collision.ShapeCastAgainstBoundingVolumeHierarchyBoxes(
 		MovingShape,
 		Delta,
 		function(TargetBox : Box) : ShapeModule.Shape
-			return ShapeModule.Box(TargetBox.CoordinateFrame, TargetBox.Size)
+			return AsBoxShape(TargetBox)
 		end,
 		IgnoreBox
 	)
