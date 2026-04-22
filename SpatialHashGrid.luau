@@ -95,16 +95,14 @@ local function InsertRecordIntoCells<DataType>(self : SpatialHashGrid<DataType>,
 	local Entry : CellEntry<DataType> = Record.Entry
 
 	for CellX : number = Record.MinX, Record.MaxX do
-		local Column : CellColumn<DataType>? = Cells[CellX]
-		if Column == nil then
-			Column = {}
+		local Column : CellColumn<DataType> = Cells[CellX] or {}
+		if Cells[CellX] == nil then
 			Cells[CellX] = Column
 		end
 
 		for CellY : number = Record.MinY, Record.MaxY do
-			local Layer : CellLayer<DataType>? = Column[CellY]
-			if Layer == nil then
-				Layer = {}
+			local Layer : CellLayer<DataType> = Column[CellY] or {}
+			if Column[CellY] == nil then
 				Column[CellY] = Layer
 			end
 
@@ -185,7 +183,7 @@ function SpatialHashGrid.New<DataType>(CellSize : number) : SpatialHashGrid<Data
 	return self
 end
 
-function SpatialHashGrid:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
+function SpatialHashGrid.Insert<DataType>(self : SpatialHashGrid<DataType>, SourceBox : Box.Box, Data : DataType)
 	local CellSize : number = self.CellSize
 	local Minimum : Vector3 = SourceBox.AABBMin
 	local Maximum : Vector3 = SourceBox.AABBMax
@@ -212,76 +210,12 @@ function SpatialHashGrid:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
 	InsertRecordIntoCells(self, Record)
 end
 
-function SpatialHashGrid:Remove<DataType>(SourceBox : Box.Box, Data : DataType) : boolean
-	if self.Records[Data] ~= nil then
-		return self:RemoveByData(Data)
-	end
-
-	-- Legacy fallback: remove based on the provided box bounds. This is unsafe if the box
-	-- was mutated since insertion, but we keep it for compatibility with caller-managed grids.
-	local CellSize : number = self.CellSize
-	local Minimum : Vector3 = SourceBox.AABBMin
-	local Maximum : Vector3 = SourceBox.AABBMax
-	local Cells : CellMap<DataType> = self.Cells
-
-	local MinX : number, MinY : number, MinZ : number, MaxX : number, MaxY : number, MaxZ : number =
-		GetCellRange(CellSize, Minimum, Maximum)
-
-	local Removed : boolean = false
-
-	for CellX : number = MinX, MaxX do
-		local Column : CellColumn<DataType>? = Cells[CellX]
-		if Column == nil then
-			continue
-		end
-
-		for CellY : number = MinY, MaxY do
-			local Layer : CellLayer<DataType>? = Column[CellY]
-			if Layer == nil then
-				continue
-			end
-
-			for CellZ : number = MinZ, MaxZ do
-				local Cell : Cell<DataType>? = Layer[CellZ]
-
-				if Cell ~= nil then
-					local CellCount : number = #Cell
-					local Index : number = CellCount
-					while Index >= 1 do
-						if Cell[Index].Data == Data then
-							Cell[Index] = Cell[CellCount]
-							Cell[CellCount] = nil :: any
-							CellCount -= 1
-							Removed = true
-							if Index > CellCount then
-								Index = CellCount
-							end
-						else
-							Index -= 1
-						end
-					end
-
-					if #Cell == 0 then
-						Layer[CellZ] = nil
-						self.CellCount -= 1
-					end
-				end
-			end
-
-			if next(Layer) == nil then
-				Column[CellY] = nil
-			end
-		end
-
-		if next(Column) == nil then
-			Cells[CellX] = nil
-		end
-	end
-
-	return Removed
+function SpatialHashGrid.Remove<DataType>(self : SpatialHashGrid<DataType>, SourceBox : Box.Box, Data : DataType) : boolean
+	local _ = SourceBox
+	return self:RemoveByData(Data)
 end
 
-function SpatialHashGrid:RemoveByData<DataType>(Data : DataType) : boolean
+function SpatialHashGrid.RemoveByData<DataType>(self : SpatialHashGrid<DataType>, Data : DataType) : boolean
 	local Record : GridRecord<DataType>? = self.Records[Data]
 	if Record == nil then
 		return false
@@ -292,7 +226,7 @@ function SpatialHashGrid:RemoveByData<DataType>(Data : DataType) : boolean
 	return true
 end
 
-function SpatialHashGrid:Update<DataType>(Data : DataType, NewBox : Box.Box)
+function SpatialHashGrid.Update<DataType>(self : SpatialHashGrid<DataType>, Data : DataType, NewBox : Box.Box)
 	local Record : GridRecord<DataType>? = self.Records[Data]
 	if Record == nil then
 		self:Insert(NewBox, Data)
@@ -324,7 +258,7 @@ function SpatialHashGrid:Update<DataType>(Data : DataType, NewBox : Box.Box)
 end
 
 @native
-function SpatialHashGrid:QueryBroad<DataType>(QueryBox : Box.Box, IgnoreData : DataType?) : { DataType }
+function SpatialHashGrid.QueryBroad<DataType>(self : SpatialHashGrid<DataType>, QueryBox : Box.Box, IgnoreData : DataType?) : { DataType }
 	local CellSize : number = self.CellSize
 	local Minimum : Vector3 = QueryBox.AABBMin
 	local Maximum : Vector3 = QueryBox.AABBMax
@@ -379,7 +313,7 @@ function SpatialHashGrid:QueryBroad<DataType>(QueryBox : Box.Box, IgnoreData : D
 end
 
 @native
-function SpatialHashGrid:Query<DataType>(QueryBox : Box.Box, IgnoreData : DataType?) : { DataType }
+function SpatialHashGrid.Query<DataType>(self : SpatialHashGrid<DataType>, QueryBox : Box.Box, IgnoreData : DataType?) : { DataType }
 	local CellSize : number = self.CellSize
 	local Minimum : Vector3 = QueryBox.AABBMin
 	local Maximum : Vector3 = QueryBox.AABBMax
@@ -449,7 +383,7 @@ function SpatialHashGrid:Query<DataType>(QueryBox : Box.Box, IgnoreData : DataTy
 end
 
 @native
-function SpatialHashGrid:QueryExact<DataType>(QueryBox : Box.Box, IgnoreData : DataType?) : { DataType }
+function SpatialHashGrid.QueryExact<DataType>(self : SpatialHashGrid<DataType>, QueryBox : Box.Box, IgnoreData : DataType?) : { DataType }
 	local CellSize : number = self.CellSize
 	local Minimum : Vector3 = QueryBox.AABBMin
 	local Maximum : Vector3 = QueryBox.AABBMax
@@ -540,7 +474,7 @@ function SpatialHashGrid:QueryExact<DataType>(QueryBox : Box.Box, IgnoreData : D
 	return Results
 end
 
-function SpatialHashGrid:Clear<DataType>()
+function SpatialHashGrid.Clear<DataType>(self : SpatialHashGrid<DataType>)
 	table_clear(self.Cells)
 	table_clear(self.Records)
 	table_clear(self.SeenScratch)
@@ -548,7 +482,7 @@ function SpatialHashGrid:Clear<DataType>()
 	self.CellCount = 0
 end
 
-function SpatialHashGrid:GetCellCount<DataType>() : number
+function SpatialHashGrid.GetCellCount<DataType>(self : SpatialHashGrid<DataType>) : number
 	return self.CellCount
 end
 

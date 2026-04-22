@@ -53,6 +53,18 @@ local function ToVector3(V : vector) : Vector3
 	return Vector3_new(V.x, V.y, V.z)
 end
 
+local function PointToWorldSpaceSingle(CoordinateFrame : CFrame, Point : Vector3) : Vector3
+	return (PointToWorldSpace(CoordinateFrame, Point))
+end
+
+local function PointToObjectSpaceSingle(CoordinateFrame : CFrame, Point : Vector3) : Vector3
+	return (PointToObjectSpace(CoordinateFrame, Point))
+end
+
+local function VectorToObjectSpaceSingle(CoordinateFrame : CFrame, Direction : Vector3) : Vector3
+	return (VectorToObjectSpace(CoordinateFrame, Direction))
+end
+
 local function DistanceSquaredBetweenPoints(PointA : Vector3, PointB : Vector3) : number
 	local DX : number = PointA.X - PointB.X
 	local DY : number = PointA.Y - PointB.Y
@@ -185,10 +197,6 @@ export type ConvexSupportFunction = ConvexSolver.SupportFunction
 export type ConvexSupportPoint = ConvexSolver.SupportPoint
 export type ConvexIntersectionResult = ConvexSolver.IntersectionResult
 export type ConvexManifoldResult = ConvexSolver.ManifoldResult
-export type GJKSupportFunction = ConvexSupportFunction
-export type GJKSupportPoint = ConvexSupportPoint
-export type GJKResult = ConvexIntersectionResult
-export type GJKEPAResult = ConvexManifoldResult
 
 local SHAPE_CAST_MAX_ITERATIONS : number = 64
 local SHAPE_CAST_DISTANCE_EPSILON : number = 1e-4
@@ -212,12 +220,8 @@ Collision.CollisionResult = CollisionResult
 Collision.PriorityQueue = PriorityQueue
 Collision.SweepAndPrune = SweepAndPrune
 Collision.ConvexSolver = ConvexSolver
-Collision.Convex = ConvexSolver
-Collision.GJK = ConvexSolver
 Collision.Debug = Debug
-Collision.GetConvexSupportFunction = GetConvexSupportFunctionForShape
 Collision.GetConvexSupportFunctionForShape = GetConvexSupportFunctionForShape
-Collision.GetSupportFunctionForShape = GetConvexSupportFunctionForShape
 
 local function GetShapeAABB(TargetShape : ShapeModule.Shape) : (vector, vector)
 	if TargetShape.Kind == "Box" then
@@ -300,12 +304,12 @@ local function CloneShape(TargetShape : ShapeModule.Shape) : ShapeModule.Shape
 	return ShapeModule.Sphere(TargetSphere.CoordinateFrame, TargetSphere.Radius)
 end
 
-local function AsBoxShape(TargetBox : Box) : ShapeModule.Shape
+local function AsBoxShape(TargetBox : Box) : ShapeModule.BoxShape
 	local TaggedBox : any = TargetBox
 	if TaggedBox.Kind == nil then
 		TaggedBox.Kind = "Box"
 	end
-	return TaggedBox :: ShapeModule.Shape
+	return TaggedBox :: ShapeModule.BoxShape
 end
 
 local function BuildShapeCastHit<DataType>(
@@ -431,7 +435,7 @@ local function GetShapeCastDistanceNormal(
 end
 
 local function ClosestPointOnBox(Point : Vector3, TargetBox : Box) : Vector3
-	local LocalPoint : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, Point)
+	local LocalPoint : Vector3 = PointToObjectSpaceSingle(TargetBox.CoordinateFrame, Point)
 	local HalfSize : Vector3 = TargetBox.HalfSize
 
 	local ClampedPoint : Vector3 = Vector3_new(
@@ -440,7 +444,7 @@ local function ClosestPointOnBox(Point : Vector3, TargetBox : Box) : Vector3
 		clamp(LocalPoint.Z, -HalfSize.Z, HalfSize.Z)
 	)
 
-	return PointToWorldSpace(TargetBox.CoordinateFrame, ClampedPoint)
+	return PointToWorldSpaceSingle(TargetBox.CoordinateFrame, ClampedPoint)
 end
 
 local function GetShapeCastBoxFaceNormal(TargetBox : Box, AxisIndex : number, Sign : number) : Vector3
@@ -507,8 +511,8 @@ local function SweepSphereAgainstBox(
 		return false, nil, nil, nil, nil, false
 	end
 
-	local LocalOrigin : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, MovingSphere.Position)
-	local LocalDelta : Vector3 = VectorToObjectSpace(TargetBox.CoordinateFrame, Delta)
+	local LocalOrigin : Vector3 = PointToObjectSpaceSingle(TargetBox.CoordinateFrame, MovingSphere.Position)
+	local LocalDelta : Vector3 = VectorToObjectSpaceSingle(TargetBox.CoordinateFrame, Delta)
 	local HalfSize : Vector3 = TargetBox.HalfSize
 	local RadiusSquared : number = MovingSphere.Radius * MovingSphere.Radius
 	local Breakpoints : { number } = table_create(8) :: { number }
@@ -641,7 +645,8 @@ local function SweepSphereAgainstBox(
 		end
 	end
 
-	local CenterAtHit : Vector3 = MovingSphere.Position + Delta * Time
+	local HitTime : number = Time
+	local CenterAtHit : Vector3 = MovingSphere.Position + Delta * HitTime
 	local ContactB : Vector3 = ClosestPointOnBox(CenterAtHit, TargetBox)
 	local NormalVector : Vector3 = ContactB - CenterAtHit
 	local NormalLength : number = NormalVector.Magnitude
@@ -652,7 +657,7 @@ local function SweepSphereAgainstBox(
 		Normal = NormalVector / NormalLength
 		ContactA = CenterAtHit + Normal * MovingSphere.Radius
 	else
-		local LocalHitPoint : Vector3 = LocalOrigin + LocalDelta * Time
+		local LocalHitPoint : Vector3 = LocalOrigin + LocalDelta * HitTime
 		local DXMin : number = abs(LocalHitPoint.X + HalfSize.X)
 		local DXMax : number = abs(LocalHitPoint.X - HalfSize.X)
 		local DYMin : number = abs(LocalHitPoint.Y + HalfSize.Y)
@@ -693,7 +698,7 @@ local function SweepSphereAgainstBox(
 		ContactA = CenterAtHit + Normal * MovingSphere.Radius
 	end
 
-	return true, Time, Normal, ContactA, ContactB, false
+	return true, HitTime, Normal, ContactA, ContactB, false
 end
 
 local function RaycastInflatedAxisAlignedBoundingBox(
@@ -1330,10 +1335,6 @@ function Collision.TestConvexShapesResult(ShapeA : ShapeModule.Shape, ShapeB : S
 	)
 end
 
-Collision.TestConvexShapesWithGJK = Collision.TestConvexShapes
-Collision.TestConvexShapesWithGJKResult = Collision.TestConvexShapesResult
-Collision.TestConvexShapesWithManifold = Collision.TestConvexShapesResult
-
 function Collision.TestShapeAgainstShape(ShapeA : ShapeModule.Shape, ShapeB : ShapeModule.Shape) : boolean
 	return ShapeModule.TestShapeAgainstShape(ShapeA, ShapeB)
 end
@@ -1348,14 +1349,12 @@ function Collision.TestShapeAgainstShapeResult(ShapeA : ShapeModule.Shape, Shape
 end
 
 function Collision.TestBoxAgainstBox(BoxA : Box, BoxB : Box) : boolean
-	-- Reject obvious misses before running the exact OBB test.
 	local Offset : vector = BoxA.PositionVec - BoxB.PositionVec
 	local CombinedRadius : number = BoxA.BoundingRadius + BoxB.BoundingRadius
 	if vector_dot(Offset, Offset) > CombinedRadius * CombinedRadius then
 		return false
 	end
 
-	-- The AABB pass keeps most non-overlaps out of the exact SAT path.
 	local AMin : Vector3 = BoxA.AABBMin
 	local AMax : Vector3 = BoxA.AABBMax
 	local BMin : Vector3 = BoxB.AABBMin
@@ -1368,7 +1367,6 @@ function Collision.TestBoxAgainstBox(BoxA : Box, BoxB : Box) : boolean
 		return false
 	end
 
-	-- Run the exact OBB overlap test only when both broad-phase checks pass.
 	local HalfSizeA : Vector3 = BoxA.HalfSize
 	local HalfSizeB : Vector3 = BoxB.HalfSize
 
@@ -1382,7 +1380,7 @@ function Collision.TestBoxAgainstBox(BoxA : Box, BoxB : Box) : boolean
 end
 
 function Collision.TestPointInsideBox(Point : Vector3, TargetBox : Box) : boolean
-	local LocalPoint : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, Point)
+	local LocalPoint : Vector3 = PointToObjectSpaceSingle(TargetBox.CoordinateFrame, Point)
 	local HalfSize : Vector3 = TargetBox.HalfSize
 
 	return abs(LocalPoint.X) <= HalfSize.X
@@ -1391,7 +1389,7 @@ function Collision.TestPointInsideBox(Point : Vector3, TargetBox : Box) : boolea
 end
 
 function Collision.TestSphereAgainstBox(Center : Vector3, Radius : number, TargetBox : Box) : boolean
-	local LocalPoint : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, Center)
+	local LocalPoint : Vector3 = PointToObjectSpaceSingle(TargetBox.CoordinateFrame, Center)
 	local HalfSize : Vector3 = TargetBox.HalfSize
 
 	local ClosestX : number = clamp(LocalPoint.X, -HalfSize.X, HalfSize.X)
@@ -1407,8 +1405,8 @@ function Collision.TestSphereAgainstBox(Center : Vector3, Radius : number, Targe
 end
 
 function Collision.RaycastAgainstBox(Origin : Vector3, Direction : Vector3, TargetBox : Box) : number?
-	local LocalOrigin : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, Origin)
-	local LocalDirection : Vector3 = VectorToObjectSpace(TargetBox.CoordinateFrame, Direction)
+	local LocalOrigin : Vector3 = PointToObjectSpaceSingle(TargetBox.CoordinateFrame, Origin)
+	local LocalDirection : Vector3 = VectorToObjectSpaceSingle(TargetBox.CoordinateFrame, Direction)
 	local HalfSize : Vector3 = TargetBox.HalfSize
 
 	local TMinimum : number = -huge
@@ -1697,7 +1695,6 @@ function Collision.RaycastAgainstCapsule(
 	do
 		local A2 : number = DirMagSq
 
-		-- Start cap (center at SegmentA, outward normal is -SegmentUnit).
 		do
 			local CapCenter : Vector3 = SegmentA
 			local ToCap : vector = ToNativeVector(Origin - CapCenter)
@@ -1732,7 +1729,6 @@ function Collision.RaycastAgainstCapsule(
 			end
 		end
 
-		-- End cap (center at SegmentB, outward normal is SegmentUnit).
 		do
 			local CapCenter : Vector3 = SegmentB
 			local ToCap : vector = ToNativeVector(Origin - CapCenter)
@@ -1826,7 +1822,6 @@ function Collision.RaycastAgainstCylinder(
 	end
 
 	do
-		-- Bottom cap (center at SegmentA, outward normal is -AxisDir).
 		do
 			local CapCenter : Vector3 = SegmentA
 			local CapNormal : vector = -AxisDir
@@ -1848,7 +1843,6 @@ function Collision.RaycastAgainstCylinder(
 			end
 		end
 
-		-- Top cap (center at SegmentB, outward normal is AxisDir).
 		do
 			local CapCenter : Vector3 = SegmentB
 			local CapNormal : vector = AxisDir
@@ -2027,8 +2021,6 @@ function Collision.QueryBoundingVolumeHierarchyWithCylinder<DataType>(
 	Hierarchy : BoundingVolumeHierarchy<DataType>,
 	QueryCylinder : Cylinder
 ) : { DataType }
-	-- Tighter AABB for an oriented cylinder:
-	-- extent_i = |u_i| * halfHeight + radius * sqrt(1 - u_i^2)
 	local Center : Vector3 = QueryCylinder.Position
 	local Axis : Vector3 = QueryCylinder.AxisDirection
 	local HalfHeight : number = QueryCylinder.Height * 0.5
@@ -2061,8 +2053,6 @@ function Collision.QueryBoundingVolumeHierarchyWithCylinderBroadPhase<DataType>(
 ) : { DataType }
 	return Collision.QueryBoundingVolumeHierarchyWithCylinder(Hierarchy, QueryCylinder)
 end
-
--- Sphere collision tests
 
 function Collision.TestSphereAgainstSphere(SphereA : Sphere, SphereB : Sphere) : boolean
 	local DistanceSquared : number = DistanceSquaredBetweenPoints(SphereA.Position, SphereB.Position)
@@ -2121,8 +2111,6 @@ function Collision.RaycastAgainstSphere(Origin : Vector3, Direction : Vector3, T
 	end
 	return nil
 end
-
--- CollisionResult wrappers
 
 function Collision.TestSphereAgainstSphereResult(SphereA : Sphere, SphereB : Sphere) : CollisionResult
 	local DX : number = SphereB.Position.X - SphereA.Position.X
@@ -2314,16 +2302,12 @@ function Collision.TestCylinderAgainstCylinderResult(CylinderA : Cylinder, Cylin
 	)
 end
 
--- BVH typed-sphere query
-
 function Collision.QueryBoundingVolumeHierarchyWithSphereTyped<DataType>(
 	Hierarchy : BoundingVolumeHierarchy<DataType>,
 	QuerySphere : Sphere
 ) : { DataType }
 	return Collision.QueryBoundingVolumeHierarchyWithSphere(Hierarchy, QuerySphere.Position, QuerySphere.Radius)
 end
-
--- BVH RaycastAll
 
 function Collision.RaycastAllAgainstBoundingVolumeHierarchy<DataType>(
 	Hierarchy : BoundingVolumeHierarchy<DataType>,
@@ -2339,7 +2323,7 @@ function Collision.RaycastAllAgainstBoundingVolumeHierarchy<DataType>(
 	return BoundingVolumeHierarchy.RaycastAll(Hierarchy, OriginVector, DirectionVector, MaximumDistance)
 end
 
-function Collision.ShapeCastAgainstBoundingVolumeHierarchy<DataType>(
+local function ShapeCastAgainstBoundingVolumeHierarchyInternal<DataType>(
 	Hierarchy : BoundingVolumeHierarchy<DataType>,
 	MovingShape : ShapeModule.Shape,
 	Delta : Vector3,
@@ -2386,6 +2370,68 @@ function Collision.ShapeCastAgainstBoundingVolumeHierarchy<DataType>(
 	return BestHit
 end
 
+function Collision.ShapeCastAgainstBoundingVolumeHierarchy(
+	Hierarchy : BoundingVolumeHierarchy<any>,
+	MovingShape : ShapeModule.Shape,
+	Delta : Vector3,
+	GetShapeFromData : (any) -> ShapeModule.Shape,
+	IgnoreData : any?
+) : ShapeCastHit<any>?
+	return ShapeCastAgainstBoundingVolumeHierarchyInternal(
+		Hierarchy,
+		MovingShape,
+		Delta,
+		GetShapeFromData,
+		IgnoreData
+	)
+end
+
+local function ShapeCastAgainstBoundingVolumeHierarchyBoxData(
+	Hierarchy : BoundingVolumeHierarchy<Box>,
+	MovingShape : ShapeModule.Shape,
+	Delta : Vector3,
+	IgnoreBox : Box?
+) : ShapeCastHit<Box>?
+	local DeltaMagnitude : number = Delta.Magnitude
+	local SweepMinimum : vector, SweepMaximum : vector = GetSweptShapeAABB(MovingShape, Delta)
+	local Candidates : { Box } = BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox(
+		Hierarchy,
+		SweepMinimum,
+		SweepMaximum
+	)
+
+	local BestHit : ShapeCastHit<Box>? = nil
+
+	for Index : number = 1, #Candidates do
+		local Candidate : Box = Candidates[Index]
+		if IgnoreBox ~= nil and Candidate == IgnoreBox then
+			continue
+		end
+
+		local CandidateShape : ShapeModule.BoxShape = AsBoxShape(Candidate)
+		local Hit : boolean, Time : number?, Normal : Vector3?, ContactA : Vector3?, ContactB : Vector3?, StartedOverlapping : boolean =
+			ConservativeAdvanceShapeCast(MovingShape, Delta, CandidateShape)
+
+		if Hit and Time ~= nil then
+			local CandidateHit : ShapeCastHit<Box> = BuildShapeCastHit(
+				Candidate,
+				Time,
+				DeltaMagnitude,
+				Normal,
+				ContactA,
+				ContactB,
+				StartedOverlapping
+			)
+
+			if IsBetterShapeCastHit(CandidateHit, BestHit) then
+				BestHit = CandidateHit
+			end
+		end
+	end
+
+	return BestHit
+end
+
 function Collision.ShapeCastAgainstBoundingVolumeHierarchyBoxes(
 	Hierarchy : BoundingVolumeHierarchy<Box>,
 	MovingShape : ShapeModule.Shape,
@@ -2408,15 +2454,7 @@ function Collision.ShapeCastAgainstBoundingVolumeHierarchyBoxes(
 		)
 	end
 
-	return Collision.ShapeCastAgainstBoundingVolumeHierarchy(
-		Hierarchy,
-		MovingShape,
-		Delta,
-		function(TargetBox : Box) : ShapeModule.Shape
-			return AsBoxShape(TargetBox)
-		end,
-		IgnoreBox
-	)
+	return ShapeCastAgainstBoundingVolumeHierarchyBoxData(Hierarchy, MovingShape, Delta, IgnoreBox)
 end
 
 function Collision.SphereCastAgainstBoundingVolumeHierarchyBoxes(
@@ -2446,9 +2484,6 @@ function Collision.CapsuleCastAgainstBoundingVolumeHierarchyBoxes(
 		IgnoreBox
 	)
 end
-
--- Shape dispatch setup
--- Wired here (after all collision functions exist) to avoid a circular require.
 
 ShapeModule.SetDispatch({
 	Box = {

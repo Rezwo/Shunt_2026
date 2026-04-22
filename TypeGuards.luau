@@ -12,9 +12,6 @@ export type SphereShape = ShapeModule.SphereShape
 
 local TypeGuards = {}
 
--- Returns true if Value is a tagged Shape table with a recognised Kind.
--- Note: for checker-visible narrowing use `if shape.Kind == "Box" then` directly,
--- as Luau flow analysis does not propagate narrowing through foreign function calls.
 function TypeGuards.IsShape(Value : unknown) : boolean
 	if type(Value) ~= "table" then
 		return false
@@ -39,8 +36,6 @@ function TypeGuards.IsSphere(S : ShapeModule.Shape) : boolean
 	return S.Kind == "Sphere"
 end
 
--- Assert-cast helpers: verify Kind at runtime then return a narrowed type.
--- Use these when you already expect a specific shape and want a guarded cast.
 function TypeGuards.AsBox(S : ShapeModule.Shape) : ShapeModule.BoxShape
 	assert(S.Kind == "Box", `Expected BoxShape, got {S.Kind}`)
 	return S :: ShapeModule.BoxShape

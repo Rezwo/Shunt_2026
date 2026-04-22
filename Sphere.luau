@@ -10,8 +10,6 @@ local function ToNativeVector(Value : Vector3) : vector
 	return vector_create(Value.X, Value.Y, Value.Z)
 end
 
--- Readonly view of a Sphere: exposes data fields without mutation methods.
--- Obtain via Sphere:Freeze().
 export type ReadonlySphere = {
 	CoordinateFrame : CFrame,
 	Radius : number,

@@ -77,8 +77,6 @@ local function BuildCoordinateFrameFromSegment(Center : Vector3, AxisVec : vecto
 	return CoordinateFrame, ToVector3(UpVector)
 end
 
--- Readonly view of a Cylinder: exposes data fields without mutation methods.
--- Obtain via Cylinder:Freeze().
 export type ReadonlyCylinder = {
 	CoordinateFrame : CFrame,
 	Height : number,

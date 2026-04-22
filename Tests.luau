@@ -114,7 +114,6 @@ local function SweepAndPruneRegression()
 	Assert(BroadPhase:GetPairCount() == 1, "touching bounds should register as one pair")
 	Assert(InitialPairs[PairKey("A", "B")] == true, "expected touching A/B pair")
 
-	-- Duplicate inserts should behave like updates (no leaked endpoints / duplicate pairs).
 	BroadPhase:Insert(BoxA, "A")
 	Assert(BroadPhase:GetPairCount() == 1, "duplicate insert should not create extra pairs")
 
@@ -149,7 +148,6 @@ local function SweepAndPruneBatchRegression()
 	local Pairs = CollectSweepPairs(BroadPhase:GetPairs())
 	Assert(Pairs[PairKey("A", "B")] == true, "expected A/B pair after batch end")
 
-	-- Nested batches should only rebuild at the final EndBatch.
 	BroadPhase:BeginBatch()
 	BroadPhase:BeginBatch()
 	BoxB:UpdateCoordinateFrame(CFrame.new(12, 0, 0))
@@ -328,8 +326,6 @@ local function SpatialHashGridRegression()
 	local AfterRemove = Grid:QueryExact(BoxA)
 	Assert(#AfterRemove == 1 and AfterRemove[1] == "A", "exact query should shrink after removal")
 
-	-- Removal should work even if the caller mutated the Box before removing it.
-	-- (The grid tracks the last inserted cell-range per item.)
 	local Moving = Collision.Box.New(CFrame.new(0, 0, 0), Vector3.new(4, 4, 4))
 	Grid:Insert(Moving, "Moving")
 	Moving:UpdateCoordinateFrame(CFrame.new(100, 0, 0))
@@ -341,7 +337,6 @@ local function SpatialHashGridRegression()
 	end
 	Assert(BroadAfterSet["Moving"] == nil, "removed moved item should not remain in old cells")
 
-	-- Update should move an item between cells without requiring caller-managed remove+insert order.
 	local UpdateGrid = Collision.SpatialHashGrid.New(5)
 	local Moving2 = Collision.Box.New(CFrame.new(0, 0, 0), Vector3.new(4, 4, 4))
 	UpdateGrid:Insert(Moving2, "Moving2")
@@ -365,7 +360,6 @@ local function SpatialHashGridRegression()
 	end
 	Assert(FoundMoving2, "updated item should appear in its new cell range")
 
-	-- QueryBroad returns cell-candidates; Query applies a cheap AABB filter on top.
 	local CoarseGrid = Collision.SpatialHashGrid.New(10)
 	local CoarseA = Collision.Box.New(CFrame.new(1, 0, 0), Vector3.new(2, 2, 2))
 	local CoarseB = Collision.Box.New(CFrame.new(9, 0, 0), Vector3.new(2, 2, 2))
@@ -587,25 +581,31 @@ local function RandomizedSweepBroadPhaseRegression()
 	end
 end
 
-local function ConvexSolverCompatibilityRegression()
+local function ConvexSolverRegression()
 	local SphereA = Collision.Shape.Sphere(CFrame.new(0, 0, 0), 2)
 	local SphereB = Collision.Shape.Sphere(CFrame.new(1, 0, 0), 2)
 
-	Assert(Collision.Convex == Collision.ConvexSolver, "Convex export should alias ConvexSolver")
-	Assert(Collision.ConvexSolver == Collision.GJK, "legacy GJK export should alias ConvexSolver")
+	local Hit : boolean = Collision.TestConvexShapes(SphereA, SphereB)
+	local SolverHit : boolean = Collision.ConvexSolver.TestPrimitives("Sphere", SphereA, "Sphere", SphereB)
 	Assert(
-		Collision.TestConvexShapes(SphereA, SphereB) == Collision.TestConvexShapesWithGJK(SphereA, SphereB),
-		"legacy convex boolean alias should match the primary API"
+		Hit == SolverHit,
+		"public convex boolean test should match the solver primitive path"
+	)
+
+	local ResultHit : boolean = Collision.TestConvexShapesResult(SphereA, SphereB).Hit
+	local SolverResultHit : boolean, SolverResult = Collision.ConvexSolver.TestPrimitivesWithManifold(
+		"Sphere",
+		SphereA,
+		"Sphere",
+		SphereB
 	)
 	Assert(
-		Collision.TestConvexShapesResult(SphereA, SphereB).Hit == Collision.TestConvexShapesWithGJKResult(SphereA, SphereB).Hit,
-		"legacy convex manifold alias should match the primary API"
+		ResultHit == SolverResultHit and SolverResult ~= nil,
+		"public convex manifold test should match the solver primitive path"
 	)
 end
 
 local function ConvexSolverDegenerateManifoldRegression()
-	-- This constructs a fully degenerate "shape" where all support points are identical, which forces
-	-- EPA's simplex expansion to fail. We should still return a sane manifold (not silent zeros).
 	local P : vector = vector.create(1, 2, 3)
 
 	local function SupportA(_ : vector) : vector
@@ -638,7 +638,6 @@ local function ConvexSolverDistanceRegression()
 	Assert(Normal ~= nil and math.abs(Normal.x * Normal.x + Normal.y * Normal.y + Normal.z * Normal.z - 1) < 1e-3, "distance normal must be unit length")
 	Assert(ClosestA ~= nil and ClosestB ~= nil, "distance query must return closest points")
 
-	-- Intersecting case should return Hit=true and distance=0.
 	local SphereC = Collision.Shape.Sphere(CFrame.new(0.5, 0, 0), 1)
 	local Hit2 : boolean, Distance2 : number = Collision.ConvexSolver.DistancePrimitives("Sphere", SphereA, "Sphere", SphereC)
 	Assert(Hit2 and Distance2 == 0, "intersecting distance query should return (true, 0)")
@@ -1149,7 +1148,7 @@ local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "BoundingVolumeHierarchyRaycastMaximumDistanceRegression", Run = BoundingVolumeHierarchyRaycastMaximumDistanceRegression },
 	{ Name = "BoundingVolumeHierarchyLargeQueryRegression", Run = BoundingVolumeHierarchyLargeQueryRegression },
 	{ Name = "GenericShapeResultRegression", Run = GenericShapeResultRegression },
-	{ Name = "ConvexSolverCompatibilityRegression", Run = ConvexSolverCompatibilityRegression },
+	{ Name = "ConvexSolverRegression", Run = ConvexSolverRegression },
 	{ Name = "ConvexSolverDegenerateManifoldRegression", Run = ConvexSolverDegenerateManifoldRegression },
 	{ Name = "ConvexSolverDistanceRegression", Run = ConvexSolverDistanceRegression },
 	{ Name = "RaycastDegenerateDirectionRegression", Run = RaycastDegenerateDirectionRegression },

@@ -2,6 +2,11 @@
 --!optimize 2
 --!native
 
+local Box = require(script.Parent.Box)
+local Capsule = require(script.Parent.Capsule)
+local Cylinder = require(script.Parent.Cylinder)
+local Sphere = require(script.Parent.Sphere)
+
 local abs : (number) -> number = math.abs
 local table_create = table.create
 
@@ -41,41 +46,10 @@ export type ManifoldResult = {
 	ContactB : vector,
 }
 
-export type GJKResult = IntersectionResult
-export type EPAResult = ManifoldResult
-
-type BoxPrimitive = {
-	PositionVec : vector,
-	XAxis : vector,
-	YAxis : vector,
-	ZAxis : vector,
-	HalfSize : Vector3,
-}
-
-type CapsulePrimitive = {
-	PointA : Vector3,
-	PointB : Vector3,
-	PointAVec : vector?,
-	PointBVec : vector?,
-	Radius : number,
-}
-
-type CylinderPrimitive = {
-	PointA : Vector3,
-	PointB : Vector3,
-	PointAVec : vector?,
-	PointBVec : vector?,
-	AxisDirection : Vector3,
-	AxisDirectionVec : vector?,
-	Radius : number,
-}
-
-type SpherePrimitive = {
-	Position : Vector3,
-	PositionVec : vector?,
-	Radius : number,
-}
-
+type BoxPrimitive = Box.Box
+type CapsulePrimitive = Capsule.Capsule
+type CylinderPrimitive = Cylinder.Cylinder
+type SpherePrimitive = Sphere.Sphere
 type Primitive = BoxPrimitive | CapsulePrimitive | CylinderPrimitive | SpherePrimitive
 
 type Face = {
@@ -884,7 +858,6 @@ local function FallbackManifoldFromSimplex(Simplex : { SupportPoint }) : Manifol
 	end
 
 	if BestFace == nil then
-		-- Simplex is degenerate (coplanar/collinear). Fall back to the segment case.
 		return FallbackManifoldFromSimplex({ Simplex[1], Simplex[2] })
 	end
 
@@ -919,7 +892,6 @@ local function ClosestWitnessPointsOnSegmentToOrigin(A : SupportPoint, B : Suppo
 end
 
 local function ClosestBarycentricOnTriangleToOrigin(A : vector, B : vector, C : vector) : (number, number, number)
-	-- Closest-point-on-triangle for the origin, adapted from Real-Time Collision Detection.
 	local AB : vector = B - A
 	local AC : vector = C - A
 	local AO : vector = -A
@@ -999,7 +971,6 @@ local function ClosestWitnessPointsFromSimplexToOrigin(Simplex : { SupportPoint 
 		return ClosestWitnessPointsOnTriangleToOrigin(Simplex[1], Simplex[2], Simplex[3])
 	end
 
-	-- Degenerate tetrahedron: use the closest face as a best-effort witness pair.
 	local A : SupportPoint = Simplex[1]
 	local B : SupportPoint = Simplex[2]
 	local C : SupportPoint = Simplex[3]
@@ -1185,7 +1156,6 @@ local function ExpandPolytopeInternal(
 				Faces[LastIndex] = nil :: any
 				ReleaseFace(FacePool, Face)
 
-				-- Re-check the swapped-in face after removal.
 				if FaceIndex > #Faces then
 					FaceIndex = #Faces
 				end
@@ -1404,8 +1374,5 @@ function ConvexSolver.TestPrimitivesWithManifold(
 	ReleaseGjkScratch(Scratch)
 	return true, Result
 end
-
--- Compatibility aliases for callers that still reference the old algorithm names directly.
-ConvexSolver.EPA = ConvexSolver.ExpandPolytope
 
 return ConvexSolver

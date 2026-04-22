@@ -277,8 +277,6 @@ function BoundingVolumeHierarchy.QueryExactBoxBox(
 	local Nodes : { Node } = Hierarchy.Nodes
 	local Primitives : { Primitive<Box.Box> } = Hierarchy.Primitives
 
-	-- Query-local traversal scratch keeps nested or re-entrant queries on the
-	-- same hierarchy from clobbering each other through shared stack state.
 	local ExactQueryStack : { number } = AcquireQueryStack(Hierarchy)
 	local StackPointer : number = 1
 	ExactQueryStack[1] = 1
@@ -1096,7 +1094,6 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 		local LC : number = SubtreeCount[LI]
 		local RC : number = SubtreeCount[RI]
 
-		-- Use absolute SAH cost so rotations that change the parent's surface area are compared consistently.
 		local BestCost : number = TRAVERSAL_COST * PSA + LSA * LC + RSA * RC
 		local BestRotation : number = 0
 
@@ -1117,7 +1114,6 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 			RRI = RI + R.RightChildOffset
 		end
 
-		-- Candidate 1: Swap L <-> RL (both must be leaves, R must be internal)
 		if RIsInternal and L.PrimitiveCount > 0 and Nodes[RLI].PrimitiveCount > 0 then
 			local RL : Node = Nodes[RLI]
 			local RR : Node = Nodes[RRI]
@@ -1142,7 +1138,6 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 			end
 		end
 
-		-- Candidate 2: Swap L <-> RR (both must be leaves, R must be internal)
 		if RIsInternal and L.PrimitiveCount > 0 and Nodes[RRI].PrimitiveCount > 0 then
 			local RL : Node = Nodes[RLI]
 			local RR : Node = Nodes[RRI]
@@ -1167,7 +1162,6 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 			end
 		end
 
-		-- Candidate 3: Swap R <-> LL (both must be leaves, L must be internal)
 		if LIsInternal and R.PrimitiveCount > 0 and Nodes[LLI].PrimitiveCount > 0 then
 			local LL : Node = Nodes[LLI]
 			local LR : Node = Nodes[LRI]
@@ -1192,7 +1186,6 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 			end
 		end
 
-		-- Candidate 4: Swap R <-> LR (both must be leaves, L must be internal)
 		if LIsInternal and R.PrimitiveCount > 0 and Nodes[LRI].PrimitiveCount > 0 then
 			local LL : Node = Nodes[LLI]
 			local LR : Node = Nodes[LRI]
@@ -1217,9 +1210,6 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 			end
 		end
 
-		-- Candidate 5 intentionally omitted: swapping sibling leaves does not change SAH cost.
-
-		-- Candidate 6: Swap LL <-> RL (both must be leaves, both L and R must be internal)
 		if LIsInternal and RIsInternal and Nodes[LLI].PrimitiveCount > 0 and Nodes[RLI].PrimitiveCount > 0 then
 			local LL : Node = Nodes[LLI]
 			local LR : Node = Nodes[LRI]
@@ -1248,7 +1238,6 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 			end
 		end
 
-		-- Candidate 7: Swap LR <-> RR (both must be leaves, both L and R must be internal)
 		if LIsInternal and RIsInternal and Nodes[LRI].PrimitiveCount > 0 and Nodes[RRI].PrimitiveCount > 0 then
 			local LL : Node = Nodes[LLI]
 			local LR : Node = Nodes[LRI]
@@ -1277,7 +1266,6 @@ function BoundingVolumeHierarchy.RefitWithRotations<DataType>(
 			end
 		end
 
-		-- Apply the best rotation
 		if BestRotation == 1 then
 			SwapLeafData(Nodes, LI, RLI)
 			R.BoundingBoxMinimum, R.BoundingBoxMaximum = UnionBoundingBoxes(

@@ -79,8 +79,6 @@ local AXIS_MASK_X : number = 1
 local AXIS_MASK_Y : number = 2
 local AXIS_MASK_Z : number = 4
 local FULL_OVERLAP_MASK : number = AXIS_MASK_X + AXIS_MASK_Y + AXIS_MASK_Z
--- Cantor pairing must stay within exact IEEE-754 integer precision. With both
--- ids capped at 2^26 - 1, the largest generated pair key remains below 2^53.
 local MAX_SAFE_SWEEP_ID : number = 67108863
 
 local function CantorPair(A : number, B : number) : number
@@ -279,7 +277,6 @@ local function AdjustEndpointPosition<DataType>(
 )
 	local Position : number = Current.AxisPosition
 
-	-- Move left while Current should be earlier.
 	while Position > 1 and EndpointLessThan(Current, Endpoints[Position - 1]) do
 		local Other : Endpoint = Endpoints[Position - 1]
 		if TrackPairs then
@@ -292,7 +289,6 @@ local function AdjustEndpointPosition<DataType>(
 		Current.AxisPosition = Position
 	end
 
-	-- Move right while Current should be later.
 	while Position < #Endpoints and EndpointLessThan(Endpoints[Position + 1], Current) do
 		local Other : Endpoint = Endpoints[Position + 1]
 		if TrackPairs then
@@ -379,7 +375,6 @@ end
 
 function SweepAndPrune:Insert<DataType>(SourceBox : Box.Box, Data : DataType)
 	if self.Records[Data] ~= nil then
-		-- Treat duplicate inserts as an update to avoid leaking endpoints/pairs.
 		self:Update(Data, SourceBox)
 		return
 	end
@@ -541,7 +536,6 @@ function SweepAndPrune:GetPairs<DataType>() : { { DataType } }
 		RebuildPairState(self)
 	end
 
-	-- Outside batch mode, results are returned in stable pair-key order.
 	local Results : { { DataType } } = table_create(self.PairCount) :: { { DataType } }
 	local PairKeys : { number } = table_create(self.PairCount) :: { number }
 	local PairKeyCount : number = 0

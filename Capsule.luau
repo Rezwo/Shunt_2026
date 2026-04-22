@@ -76,8 +76,6 @@ local function BuildCoordinateFrameFromSegment(Center : Vector3, AxisVec : vecto
 	return CoordinateFrame
 end
 
--- Readonly view of a Capsule: exposes data fields without mutation methods.
--- Obtain via Capsule:Freeze().
 export type ReadonlyCapsule = {
 	CoordinateFrame : CFrame,
 	Height : number,

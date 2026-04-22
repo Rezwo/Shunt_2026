@@ -90,7 +90,6 @@ function ShapeModule.SphereFromPart(Part : BasePart) : SphereShape
 	return S :: SphereShape
 end
 
--- Called by init.luau after all collision functions are defined to avoid circular dependency
 function ShapeModule.SetDispatch(Table : {[string] : {[string] : TestFn}})
 	DispatchTable = Table
 end
@@ -99,8 +98,6 @@ function ShapeModule.SetResultDispatch(Table : {[string] : {[string] : ResultFn}
 	ResultDispatchTable = Table
 end
 
--- Dispatches to the correct collision test based on the Kind discriminant of each shape.
--- Luau narrows union members via `if shape.Kind == "Box"` checks in calling code.
 function ShapeModule.TestShapeAgainstShape(A : Shape, B : Shape) : boolean
 	local Row = DispatchTable[A.Kind]
 	if Row == nil then
