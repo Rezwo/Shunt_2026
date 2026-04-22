@@ -146,22 +146,6 @@ local function ResultFromConvexPrimitivePair(
 	)
 end
 
-local function FlipCollisionResult(
-	ResultData : CollisionResult.CollisionResult
-) : CollisionResult.CollisionResult
-	if not ResultData.Hit then
-		return ResultData
-	end
-
-	local Normal : Vector3? = ResultData.Normal
-	return CollisionResult.FromHit(
-		ResultData.Depth :: number,
-		if Normal == nil then nil else -Normal,
-		ResultData.ContactB,
-		ResultData.ContactA
-	)
-end
-
 export type Box = Box.Box
 export type Axis = Box.Axis
 export type ReadonlyBox = Box.ReadonlyBox
@@ -2199,7 +2183,14 @@ function Collision.TestSphereAgainstBoxResult(TargetSphere : Sphere, TargetBox :
 end
 
 function Collision.TestBoxAgainstSphereResult(TargetBox : Box, TargetSphere : Sphere) : CollisionResult
-	return FlipCollisionResult(Collision.TestSphereAgainstBoxResult(TargetSphere, TargetBox))
+	return ResultFromConvexPrimitivePair(
+		"Box",
+		TargetBox,
+		"Sphere",
+		TargetSphere,
+		TargetBox.Position,
+		TargetSphere.Position
+	)
 end
 
 function Collision.TestSphereAgainstCapsuleResult(TargetSphere : Sphere, TargetCapsule : Capsule) : CollisionResult
@@ -2214,7 +2205,14 @@ function Collision.TestSphereAgainstCapsuleResult(TargetSphere : Sphere, TargetC
 end
 
 function Collision.TestCapsuleAgainstSphereResult(TargetCapsule : Capsule, TargetSphere : Sphere) : CollisionResult
-	return FlipCollisionResult(Collision.TestSphereAgainstCapsuleResult(TargetSphere, TargetCapsule))
+	return ResultFromConvexPrimitivePair(
+		"Capsule",
+		TargetCapsule,
+		"Sphere",
+		TargetSphere,
+		TargetCapsule.Position,
+		TargetSphere.Position
+	)
 end
 
 function Collision.TestCapsuleAgainstBoxResult(TargetCapsule : Capsule, TargetBox : Box) : CollisionResult
@@ -2229,7 +2227,14 @@ function Collision.TestCapsuleAgainstBoxResult(TargetCapsule : Capsule, TargetBo
 end
 
 function Collision.TestBoxAgainstCapsuleResult(TargetBox : Box, TargetCapsule : Capsule) : CollisionResult
-	return FlipCollisionResult(Collision.TestCapsuleAgainstBoxResult(TargetCapsule, TargetBox))
+	return ResultFromConvexPrimitivePair(
+		"Box",
+		TargetBox,
+		"Capsule",
+		TargetCapsule,
+		TargetBox.Position,
+		TargetCapsule.Position
+	)
 end
 
 function Collision.TestCylinderAgainstCapsuleResult(TargetCylinder : Cylinder, TargetCapsule : Capsule) : CollisionResult
@@ -2244,7 +2249,14 @@ function Collision.TestCylinderAgainstCapsuleResult(TargetCylinder : Cylinder, T
 end
 
 function Collision.TestCapsuleAgainstCylinderResult(TargetCapsule : Capsule, TargetCylinder : Cylinder) : CollisionResult
-	return FlipCollisionResult(Collision.TestCylinderAgainstCapsuleResult(TargetCylinder, TargetCapsule))
+	return ResultFromConvexPrimitivePair(
+		"Capsule",
+		TargetCapsule,
+		"Cylinder",
+		TargetCylinder,
+		TargetCapsule.Position,
+		TargetCylinder.Position
+	)
 end
 
 function Collision.TestSphereAgainstCylinderResult(TargetSphere : Sphere, TargetCylinder : Cylinder) : CollisionResult
@@ -2259,7 +2271,14 @@ function Collision.TestSphereAgainstCylinderResult(TargetSphere : Sphere, Target
 end
 
 function Collision.TestCylinderAgainstSphereResult(TargetCylinder : Cylinder, TargetSphere : Sphere) : CollisionResult
-	return FlipCollisionResult(Collision.TestSphereAgainstCylinderResult(TargetSphere, TargetCylinder))
+	return ResultFromConvexPrimitivePair(
+		"Cylinder",
+		TargetCylinder,
+		"Sphere",
+		TargetSphere,
+		TargetCylinder.Position,
+		TargetSphere.Position
+	)
 end
 
 function Collision.TestCylinderAgainstBoxResult(TargetCylinder : Cylinder, TargetBox : Box) : CollisionResult
@@ -2274,7 +2293,14 @@ function Collision.TestCylinderAgainstBoxResult(TargetCylinder : Cylinder, Targe
 end
 
 function Collision.TestBoxAgainstCylinderResult(TargetBox : Box, TargetCylinder : Cylinder) : CollisionResult
-	return FlipCollisionResult(Collision.TestCylinderAgainstBoxResult(TargetCylinder, TargetBox))
+	return ResultFromConvexPrimitivePair(
+		"Box",
+		TargetBox,
+		"Cylinder",
+		TargetCylinder,
+		TargetBox.Position,
+		TargetCylinder.Position
+	)
 end
 
 function Collision.TestCylinderAgainstCylinderResult(CylinderA : Cylinder, CylinderB : Cylinder) : CollisionResult
