@@ -805,6 +805,46 @@ local function ShapeCastBroadPhaseFalsePositiveRegression()
 	Assert(Hit == nil, "cast should reject BVH candidates that only overlap the swept AABB, not the actual swept shape")
 end
 
+local function SphereCastFastPathRegression()
+	local NearWall = Collision.Box.New(CFrame.new(4, 0, 0), Vector3.new(2, 8, 8))
+	local FarWall = Collision.Box.New(CFrame.new(8, 0, 0), Vector3.new(2, 8, 8))
+	local Hierarchy = Collision.BuildBoundingVolumeHierarchyFromBoxes({ FarWall, NearWall })
+	local MovingSphere = Collision.Shape.Sphere(CFrame.new(0, 0, 0), 1)
+	local Delta : Vector3 = Vector3.new(12, 0, 0)
+
+	local FastHit = Collision.SphereCastAgainstBoundingVolumeHierarchyBoxes(
+		Hierarchy,
+		MovingSphere,
+		Delta
+	)
+	local GenericHit = Collision.ShapeCastAgainstBoundingVolumeHierarchy(
+		Hierarchy,
+		MovingSphere,
+		Delta,
+		function(TargetBox : Collision.Box)
+			return Collision.Shape.Box(TargetBox.CoordinateFrame, TargetBox.Size)
+		end
+	)
+
+	Assert(FastHit ~= nil, "sphere cast fast path should report a hit")
+	Assert(GenericHit ~= nil, "sphere cast generic path should report a hit")
+	Assert((FastHit :: any).Data == NearWall, "sphere cast fast path should choose the near wall")
+	Assert((GenericHit :: any).Data == NearWall, "sphere cast generic path should choose the near wall")
+	Assert(
+		math.abs((FastHit :: any).Time - (GenericHit :: any).Time) < 2e-2,
+		"sphere cast fast path time should match the generic shape cast"
+	)
+	Assert(
+		math.abs((FastHit :: any).Distance - (GenericHit :: any).Distance) < 2e-1,
+		"sphere cast fast path distance should match the generic shape cast"
+	)
+	Assert(
+		(FastHit :: any).Normal ~= nil and (GenericHit :: any).Normal ~= nil
+			and (((FastHit :: any).Normal :: Vector3) - ((GenericHit :: any).Normal :: Vector3)).Magnitude < 2e-2,
+		"sphere cast fast path normal should match the generic shape cast"
+	)
+end
+
 local function ShapeCastClosestHitRegression()
 	local NearWall = Collision.Shape.Box(CFrame.new(4, 0, 0), Vector3.new(2, 8, 8))
 	local FarWall = Collision.Shape.Box(CFrame.new(8, 0, 0), Vector3.new(2, 8, 8))
@@ -1033,6 +1073,7 @@ local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "ShapeCastAgainstBoundingVolumeHierarchyRegression", Run = ShapeCastAgainstBoundingVolumeHierarchyRegression },
 	{ Name = "ShapeCastZeroDeltaRegression", Run = ShapeCastZeroDeltaRegression },
 	{ Name = "ShapeCastBroadPhaseFalsePositiveRegression", Run = ShapeCastBroadPhaseFalsePositiveRegression },
+	{ Name = "SphereCastFastPathRegression", Run = SphereCastFastPathRegression },
 	{ Name = "ShapeCastClosestHitRegression", Run = ShapeCastClosestHitRegression },
 	{ Name = "ShapeCastDeterministicTieBreakRegression", Run = ShapeCastDeterministicTieBreakRegression },
 	{ Name = "RandomizedShapeCastParityRegression", Run = RandomizedShapeCastParityRegression },

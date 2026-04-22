@@ -34,6 +34,7 @@ local vector_create : (number, number, number) -> vector = vector.create
 local vector_min : (vector, vector) -> vector = vector.min
 local vector_max : (vector, vector) -> vector = vector.max
 
+local PointToWorldSpace : (CFrame, ...Vector3) -> ...Vector3 = (CFrame.identity.PointToWorldSpace :: any)
 local PointToObjectSpace : (CFrame, ...Vector3) -> ...Vector3 = (CFrame.identity.PointToObjectSpace :: any)
 local VectorToObjectSpace : (CFrame, ...Vector3) -> ...Vector3 = (CFrame.identity.VectorToObjectSpace :: any)
 
@@ -431,6 +432,219 @@ local function GetShapeCastDistanceNormal(
 	end
 
 	return ToVector3(OrientNormalFromAToB(-Normal, ShapeA.Position, ShapeB.Position))
+end
+
+local function ClosestPointOnBox(Point : Vector3, TargetBox : Box) : Vector3
+	local LocalPoint : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, Point)
+	local HalfSize : Vector3 = TargetBox.HalfSize
+
+	local ClampedPoint : Vector3 = Vector3_new(
+		clamp(LocalPoint.X, -HalfSize.X, HalfSize.X),
+		clamp(LocalPoint.Y, -HalfSize.Y, HalfSize.Y),
+		clamp(LocalPoint.Z, -HalfSize.Z, HalfSize.Z)
+	)
+
+	return PointToWorldSpace(TargetBox.CoordinateFrame, ClampedPoint)
+end
+
+local function GetShapeCastBoxFaceNormal(TargetBox : Box, AxisIndex : number, Sign : number) : Vector3
+	if AxisIndex == 1 then
+		return ToVector3(TargetBox.XAxis) * Sign
+	elseif AxisIndex == 2 then
+		return ToVector3(TargetBox.YAxis) * Sign
+	end
+
+	return ToVector3(TargetBox.ZAxis) * Sign
+end
+
+local function SweepSphereAgainstBox(
+	MovingSphere : Sphere,
+	Delta : Vector3,
+	TargetBox : Box
+) : (boolean, number?, Vector3?, Vector3?, Vector3?, boolean)
+	if Collision.TestSphereAgainstBoxTyped(MovingSphere, TargetBox) then
+		local OverlapResult : CollisionResult.CollisionResult = Collision.TestSphereAgainstBoxResult(MovingSphere, TargetBox)
+		if OverlapResult.Hit then
+			return true,
+				0,
+				OverlapResult.Normal,
+				OverlapResult.ContactA,
+				OverlapResult.ContactB,
+				true
+		end
+	end
+
+	local DeltaMagnitude : number = Delta.Magnitude
+	if DeltaMagnitude <= 1e-12 then
+		return false, nil, nil, nil, nil, false
+	end
+
+	local LocalOrigin : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, MovingSphere.Position)
+	local LocalDelta : Vector3 = VectorToObjectSpace(TargetBox.CoordinateFrame, Delta)
+	local HalfSize : Vector3 = TargetBox.HalfSize
+	local ExpandedHalf : Vector3 = Vector3_new(
+		HalfSize.X + MovingSphere.Radius,
+		HalfSize.Y + MovingSphere.Radius,
+		HalfSize.Z + MovingSphere.Radius
+	)
+
+	local TEnter : number = 0
+	local TExit : number = 1
+	local HitAxis : number = 1
+	local HitSign : number = 1
+
+	if abs(LocalDelta.X) < 1e-8 then
+		if LocalOrigin.X < -ExpandedHalf.X or LocalOrigin.X > ExpandedHalf.X then
+			return false, nil, nil, nil, nil, false
+		end
+	else
+		local NearTime : number = (-ExpandedHalf.X - LocalOrigin.X) / LocalDelta.X
+		local FarTime : number = (ExpandedHalf.X - LocalOrigin.X) / LocalDelta.X
+		if NearTime > FarTime then
+			NearTime, FarTime = FarTime, NearTime
+		end
+		if NearTime > TEnter then
+			TEnter = NearTime
+			HitAxis = 1
+			HitSign = if LocalDelta.X > 0 then 1 else -1
+		end
+		if FarTime < TExit then
+			TExit = FarTime
+		end
+		if TEnter > TExit then
+			return false, nil, nil, nil, nil, false
+		end
+	end
+
+	if abs(LocalDelta.Y) < 1e-8 then
+		if LocalOrigin.Y < -ExpandedHalf.Y or LocalOrigin.Y > ExpandedHalf.Y then
+			return false, nil, nil, nil, nil, false
+		end
+	else
+		local NearTime : number = (-ExpandedHalf.Y - LocalOrigin.Y) / LocalDelta.Y
+		local FarTime : number = (ExpandedHalf.Y - LocalOrigin.Y) / LocalDelta.Y
+		if NearTime > FarTime then
+			NearTime, FarTime = FarTime, NearTime
+		end
+		if NearTime > TEnter then
+			TEnter = NearTime
+			HitAxis = 2
+			HitSign = if LocalDelta.Y > 0 then 1 else -1
+		end
+		if FarTime < TExit then
+			TExit = FarTime
+		end
+		if TEnter > TExit then
+			return false, nil, nil, nil, nil, false
+		end
+	end
+
+	if abs(LocalDelta.Z) < 1e-8 then
+		if LocalOrigin.Z < -ExpandedHalf.Z or LocalOrigin.Z > ExpandedHalf.Z then
+			return false, nil, nil, nil, nil, false
+		end
+	else
+		local NearTime : number = (-ExpandedHalf.Z - LocalOrigin.Z) / LocalDelta.Z
+		local FarTime : number = (ExpandedHalf.Z - LocalOrigin.Z) / LocalDelta.Z
+		if NearTime > FarTime then
+			NearTime, FarTime = FarTime, NearTime
+		end
+		if NearTime > TEnter then
+			TEnter = NearTime
+			HitAxis = 3
+			HitSign = if LocalDelta.Z > 0 then 1 else -1
+		end
+		if FarTime < TExit then
+			TExit = FarTime
+		end
+		if TEnter > TExit then
+			return false, nil, nil, nil, nil, false
+		end
+	end
+
+	if TExit < 0 or TEnter > 1 then
+		return false, nil, nil, nil, nil, false
+	end
+
+	local Time : number = clamp(TEnter, 0, 1)
+	local CenterAtHit : Vector3 = MovingSphere.Position + Delta * Time
+	local ContactB : Vector3 = ClosestPointOnBox(CenterAtHit, TargetBox)
+	local NormalVector : Vector3 = ContactB - CenterAtHit
+	local NormalLength : number = NormalVector.Magnitude
+	local Normal : Vector3
+	local ContactA : Vector3
+
+	if NormalLength > 1e-8 then
+		Normal = NormalVector / NormalLength
+		ContactA = CenterAtHit + Normal * MovingSphere.Radius
+	else
+		Normal = GetShapeCastBoxFaceNormal(TargetBox, HitAxis, HitSign)
+		local LocalHitPoint : Vector3 = LocalOrigin + LocalDelta * Time
+		local ContactLocal : Vector3 = Vector3_new(
+			clamp(LocalHitPoint.X, -HalfSize.X, HalfSize.X),
+			clamp(LocalHitPoint.Y, -HalfSize.Y, HalfSize.Y),
+			clamp(LocalHitPoint.Z, -HalfSize.Z, HalfSize.Z)
+		)
+
+		if HitAxis == 1 then
+			ContactLocal = Vector3_new(if HitSign > 0 then -HalfSize.X else HalfSize.X, ContactLocal.Y, ContactLocal.Z)
+		elseif HitAxis == 2 then
+			ContactLocal = Vector3_new(ContactLocal.X, if HitSign > 0 then -HalfSize.Y else HalfSize.Y, ContactLocal.Z)
+		else
+			ContactLocal = Vector3_new(ContactLocal.X, ContactLocal.Y, if HitSign > 0 then -HalfSize.Z else HalfSize.Z)
+		end
+
+		ContactB = PointToWorldSpace(TargetBox.CoordinateFrame, ContactLocal)
+		ContactA = CenterAtHit + Normal * MovingSphere.Radius
+	end
+
+	return true, Time, Normal, ContactA, ContactB, false
+end
+
+local function SphereCastAgainstBoundingVolumeHierarchyBoxesInternal(
+	Hierarchy : BoundingVolumeHierarchy<Box>,
+	MovingSphere : Sphere,
+	Delta : Vector3,
+	IgnoreBox : Box?
+) : ShapeCastHit<Box>?
+	local DeltaMagnitude : number = Delta.Magnitude
+	local SweepMinimum : vector, SweepMaximum : vector =
+		GetSweptShapeAABB((MovingSphere :: any) :: ShapeModule.Shape, Delta)
+	local Candidates : { Box } = BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox(
+		Hierarchy,
+		SweepMinimum,
+		SweepMaximum
+	)
+
+	local BestHit : ShapeCastHit<Box>? = nil
+
+	for Index : number = 1, #Candidates do
+		local CandidateBox : Box = Candidates[Index]
+		if IgnoreBox ~= nil and CandidateBox == IgnoreBox then
+			continue
+		end
+
+		local Hit : boolean, Time : number?, Normal : Vector3?, ContactA : Vector3?, ContactB : Vector3?, StartedOverlapping : boolean =
+			SweepSphereAgainstBox(MovingSphere, Delta, CandidateBox)
+
+		if Hit and Time ~= nil then
+			local CandidateHit : ShapeCastHit<Box> = BuildShapeCastHit(
+				CandidateBox,
+				Time,
+				DeltaMagnitude,
+				Normal,
+				ContactA,
+				ContactB,
+				StartedOverlapping
+			)
+
+			if IsBetterShapeCastHit(CandidateHit, BestHit) then
+				BestHit = CandidateHit
+			end
+		end
+	end
+
+	return BestHit
 end
 
 local function ConservativeAdvanceShapeCast(
@@ -1555,6 +1769,15 @@ function Collision.ShapeCastAgainstBoundingVolumeHierarchyBoxes(
 	Delta : Vector3,
 	IgnoreBox : Box?
 ) : ShapeCastHit<Box>?
+	if MovingShape.Kind == "Sphere" then
+		return SphereCastAgainstBoundingVolumeHierarchyBoxesInternal(
+			Hierarchy,
+			MovingShape :: Sphere,
+			Delta,
+			IgnoreBox
+		)
+	end
+
 	return Collision.ShapeCastAgainstBoundingVolumeHierarchy(
 		Hierarchy,
 		MovingShape,
@@ -1562,6 +1785,20 @@ function Collision.ShapeCastAgainstBoundingVolumeHierarchyBoxes(
 		function(TargetBox : Box) : ShapeModule.Shape
 			return AsBoxShape(TargetBox)
 		end,
+		IgnoreBox
+	)
+end
+
+function Collision.SphereCastAgainstBoundingVolumeHierarchyBoxes(
+	Hierarchy : BoundingVolumeHierarchy<Box>,
+	MovingSphere : Sphere,
+	Delta : Vector3,
+	IgnoreBox : Box?
+) : ShapeCastHit<Box>?
+	return SphereCastAgainstBoundingVolumeHierarchyBoxesInternal(
+		Hierarchy,
+		MovingSphere,
+		Delta,
 		IgnoreBox
 	)
 end

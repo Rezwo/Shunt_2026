@@ -895,7 +895,7 @@ local function BenchmarkSphereCastBvh(
 			local Hits : number = 0
 			for Index : number = 1, #Queries do
 				local Query : SphereCastQuery = Queries[Index]
-				if Collision.ShapeCastAgainstBoundingVolumeHierarchyBoxes(
+				if Collision.SphereCastAgainstBoundingVolumeHierarchyBoxes(
 					Scene.BoxHierarchy,
 					Query.Shape,
 					Query.Displacement
@@ -1309,7 +1309,7 @@ local function BruteForceSphereCast(
 	local BestPart : BasePart? = nil
 
 	for Index : number = 1, #Scene.Boxes do
-		local CandidateHit = Collision.ShapeCastAgainstBoundingVolumeHierarchyBoxes(
+		local CandidateHit = Collision.SphereCastAgainstBoundingVolumeHierarchyBoxes(
 			SingleBoxHierarchies[Index],
 			Query.Shape,
 			Query.Displacement
@@ -1350,7 +1350,7 @@ local function CheckSphereCastAgreement(
 			Query.Displacement,
 			RobloxParams
 		)
-		local ShuntResult = Collision.ShapeCastAgainstBoundingVolumeHierarchyBoxes(
+		local ShuntResult = Collision.SphereCastAgainstBoundingVolumeHierarchyBoxes(
 			Scene.BoxHierarchy,
 			Query.Shape,
 			Query.Displacement
