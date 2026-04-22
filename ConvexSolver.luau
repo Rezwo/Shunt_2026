@@ -77,6 +77,7 @@ type SpherePrimitive = {
 }
 
 type Primitive = BoxPrimitive | CapsulePrimitive | CylinderPrimitive | SpherePrimitive
+type PrimitiveSupportFunction = (PrimitiveData : Primitive, Direction : vector) -> vector
 
 type Face = {
 	I1 : number,
@@ -171,46 +172,50 @@ local function GetPositionVector(PrimitiveData : SpherePrimitive) : vector
 	return PrimitiveData.PositionVec or ToNativeVector(PrimitiveData.Position)
 end
 
-local function SupportPrimitive(Kind : PrimitiveKind, PrimitiveData : Primitive, Direction : vector) : vector
-	if Kind == "Box" then
-		local TargetBox : BoxPrimitive = PrimitiveData :: BoxPrimitive
-		local HalfSize : Vector3 = TargetBox.HalfSize
-		local SupportX : number = if vector_dot(TargetBox.XAxis, Direction) >= 0 then HalfSize.X else -HalfSize.X
-		local SupportY : number = if vector_dot(TargetBox.YAxis, Direction) >= 0 then HalfSize.Y else -HalfSize.Y
-		local SupportZ : number = if vector_dot(TargetBox.ZAxis, Direction) >= 0 then HalfSize.Z else -HalfSize.Z
-		return TargetBox.PositionVec
-			+ TargetBox.XAxis * SupportX
-			+ TargetBox.YAxis * SupportY
-			+ TargetBox.ZAxis * SupportZ
-	elseif Kind == "Capsule" then
-		local TargetCapsule : CapsulePrimitive = PrimitiveData :: CapsulePrimitive
-		local PointA : vector = GetPointAVector(TargetCapsule)
-		local PointB : vector = GetPointBVector(TargetCapsule)
-		local DotA : number = vector_dot(PointA, Direction)
-		local DotB : number = vector_dot(PointB, Direction)
-		local BasePoint : vector = if DotA > DotB then PointA else PointB
-		local Length : number = vector_magnitude(Direction)
+local function SupportBoxPrimitive(PrimitiveData : Primitive, Direction : vector) : vector
+	local TargetBox : BoxPrimitive = PrimitiveData :: BoxPrimitive
+	local HalfSize : Vector3 = TargetBox.HalfSize
+	local SupportX : number = if vector_dot(TargetBox.XAxis, Direction) >= 0 then HalfSize.X else -HalfSize.X
+	local SupportY : number = if vector_dot(TargetBox.YAxis, Direction) >= 0 then HalfSize.Y else -HalfSize.Y
+	local SupportZ : number = if vector_dot(TargetBox.ZAxis, Direction) >= 0 then HalfSize.Z else -HalfSize.Z
+	return TargetBox.PositionVec
+		+ TargetBox.XAxis * SupportX
+		+ TargetBox.YAxis * SupportY
+		+ TargetBox.ZAxis * SupportZ
+end
 
-		if Length < EPSILON then
-			return BasePoint
-		end
+local function SupportCapsulePrimitive(PrimitiveData : Primitive, Direction : vector) : vector
+	local TargetCapsule : CapsulePrimitive = PrimitiveData :: CapsulePrimitive
+	local PointA : vector = GetPointAVector(TargetCapsule)
+	local PointB : vector = GetPointBVector(TargetCapsule)
+	local DotA : number = vector_dot(PointA, Direction)
+	local DotB : number = vector_dot(PointB, Direction)
+	local BasePoint : vector = if DotA > DotB then PointA else PointB
+	local Length : number = vector_magnitude(Direction)
 
-		return BasePoint + (Direction / Length) * TargetCapsule.Radius
-	elseif Kind == "Cylinder" then
-		local TargetCylinder : CylinderPrimitive = PrimitiveData :: CylinderPrimitive
-		local AxisDirection : vector = GetAxisDirectionVector(TargetCylinder)
-		local AxisProjection : number = vector_dot(Direction, AxisDirection)
-		local CapCenter : vector = if AxisProjection >= 0 then GetPointBVector(TargetCylinder) else GetPointAVector(TargetCylinder)
-		local Radial : vector = Direction - AxisDirection * AxisProjection
-		local RadialLength : number = vector_magnitude(Radial)
-
-		if RadialLength < EPSILON then
-			return CapCenter
-		end
-
-		return CapCenter + (Radial / RadialLength) * TargetCylinder.Radius
+	if Length < EPSILON then
+		return BasePoint
 	end
 
+	return BasePoint + (Direction / Length) * TargetCapsule.Radius
+end
+
+local function SupportCylinderPrimitive(PrimitiveData : Primitive, Direction : vector) : vector
+	local TargetCylinder : CylinderPrimitive = PrimitiveData :: CylinderPrimitive
+	local AxisDirection : vector = GetAxisDirectionVector(TargetCylinder)
+	local AxisProjection : number = vector_dot(Direction, AxisDirection)
+	local CapCenter : vector = if AxisProjection >= 0 then GetPointBVector(TargetCylinder) else GetPointAVector(TargetCylinder)
+	local Radial : vector = Direction - AxisDirection * AxisProjection
+	local RadialLength : number = vector_magnitude(Radial)
+
+	if RadialLength < EPSILON then
+		return CapCenter
+	end
+
+	return CapCenter + (Radial / RadialLength) * TargetCylinder.Radius
+end
+
+local function SupportSpherePrimitive(PrimitiveData : Primitive, Direction : vector) : vector
 	local TargetSphere : SpherePrimitive = PrimitiveData :: SpherePrimitive
 	local Center : vector = GetPositionVector(TargetSphere)
 	local Length : number = vector_magnitude(Direction)
@@ -219,6 +224,18 @@ local function SupportPrimitive(Kind : PrimitiveKind, PrimitiveData : Primitive,
 	end
 
 	return Center + (Direction / Length) * TargetSphere.Radius
+end
+
+local function SelectPrimitiveSupportFunction(Kind : PrimitiveKind) : PrimitiveSupportFunction
+	if Kind == "Box" then
+		return SupportBoxPrimitive
+	elseif Kind == "Capsule" then
+		return SupportCapsulePrimitive
+	elseif Kind == "Cylinder" then
+		return SupportCylinderPrimitive
+	end
+
+	return SupportSpherePrimitive
 end
 
 local function AcquireSupportPoint(SupportPool : { SupportPoint }) : SupportPoint
@@ -263,15 +280,15 @@ local function SupportFromFunctions(
 end
 
 local function SupportFromPrimitives(
-	KindA : PrimitiveKind,
+	SupportA : PrimitiveSupportFunction,
 	PrimitiveA : Primitive,
-	KindB : PrimitiveKind,
+	SupportB : PrimitiveSupportFunction,
 	PrimitiveB : Primitive,
 	Direction : vector,
 	Out : SupportPoint?
 ) : SupportPoint
-	local PointA : vector = SupportPrimitive(KindA, PrimitiveA, Direction)
-	local PointB : vector = SupportPrimitive(KindB, PrimitiveB, -Direction)
+	local PointA : vector = SupportA(PrimitiveA, Direction)
+	local PointB : vector = SupportB(PrimitiveB, -Direction)
 	return WriteSupportPoint(Out or {
 		Point = ZERO_VECTOR,
 		PointA = ZERO_VECTOR,
@@ -284,15 +301,22 @@ local function SupportDispatch(
 	A : SupportFunction | Primitive,
 	B : SupportFunction | Primitive,
 	Direction : vector,
-	KindA : PrimitiveKind?,
-	KindB : PrimitiveKind?,
+	PrimitiveSupportA : PrimitiveSupportFunction?,
+	PrimitiveSupportB : PrimitiveSupportFunction?,
 	Out : SupportPoint?
 ) : SupportPoint
 	if Mode == SUPPORT_MODE_FUNCTIONS then
 		return SupportFromFunctions(A :: SupportFunction, B :: SupportFunction, Direction, Out)
 	end
 
-	return SupportFromPrimitives(KindA :: PrimitiveKind, A :: Primitive, KindB :: PrimitiveKind, B :: Primitive, Direction, Out)
+	return SupportFromPrimitives(
+		PrimitiveSupportA :: PrimitiveSupportFunction,
+		A :: Primitive,
+		PrimitiveSupportB :: PrimitiveSupportFunction,
+		B :: Primitive,
+		Direction,
+		Out
+	)
 end
 
 local function RecycleSimplexPoints(
@@ -446,8 +470,8 @@ local function ExpandSimplexToTetrahedron(
 	Mode : number,
 	A : SupportFunction | Primitive,
 	B : SupportFunction | Primitive,
-	KindA : PrimitiveKind?,
-	KindB : PrimitiveKind?,
+	PrimitiveSupportA : PrimitiveSupportFunction?,
+	PrimitiveSupportB : PrimitiveSupportFunction?,
 	Simplex : { SupportPoint },
 	SupportPool : { SupportPoint }
 ) : boolean
@@ -477,12 +501,12 @@ local function ExpandSimplexToTetrahedron(
 			A,
 			B,
 			Direction,
-			KindA,
-			KindB,
+			PrimitiveSupportA,
+			PrimitiveSupportB,
 			AcquireSupportPoint(SupportPool)
 		)
 		if ContainsSupportPoint(Simplex, Candidate) then
-			Candidate = SupportDispatch(Mode, A, B, -Direction, KindA, KindB, Candidate)
+			Candidate = SupportDispatch(Mode, A, B, -Direction, PrimitiveSupportA, PrimitiveSupportB, Candidate)
 			if ContainsSupportPoint(Simplex, Candidate) then
 				ReleaseSupportPoint(SupportPool, Candidate)
 				return false
@@ -732,8 +756,12 @@ local function IntersectsInternal(
 	KindB : PrimitiveKind?,
 	Scratch : GjkScratch?
 ) : (boolean, { SupportPoint })
+	local PrimitiveSupportA : PrimitiveSupportFunction? = nil
+	local PrimitiveSupportB : PrimitiveSupportFunction? = nil
 	local InitialDirection : vector = vector_create(1, 0, 0)
 	if Mode == SUPPORT_MODE_PRIMITIVES and KindA ~= nil and KindB ~= nil then
+		PrimitiveSupportA = SelectPrimitiveSupportFunction(KindA)
+		PrimitiveSupportB = SelectPrimitiveSupportFunction(KindB)
 		InitialDirection = GetPrimitiveCenter(KindB, B :: Primitive) - GetPrimitiveCenter(KindA, A :: Primitive)
 		if IsNearZero(InitialDirection) then
 			InitialDirection = vector_create(1, 0, 0)
@@ -755,8 +783,8 @@ local function IntersectsInternal(
 		A,
 		B,
 		InitialDirection,
-		KindA,
-		KindB,
+		PrimitiveSupportA,
+		PrimitiveSupportB,
 		AcquireSupportPoint(SupportPool)
 	)
 	Simplex[1] = FirstSupport
@@ -777,8 +805,8 @@ local function IntersectsInternal(
 			A,
 			B,
 			SearchDirection,
-			KindA,
-			KindB,
+			PrimitiveSupportA,
+			PrimitiveSupportB,
 			AcquireSupportPoint(SupportPool)
 		)
 		if vector_dot(NewPoint.Point, SearchDirection) < -EPSILON then
@@ -1055,8 +1083,23 @@ local function ExpandPolytopeInternal(
 	Scratch : EpaScratch
 ) : (ManifoldResult, number)
 	local ExpansionSupportPool : { SupportPoint } = Scratch.ExpansionSupportPool
+	local PrimitiveSupportA : PrimitiveSupportFunction? = nil
+	local PrimitiveSupportB : PrimitiveSupportFunction? = nil
 
-	if #Simplex < 4 and not ExpandSimplexToTetrahedron(Mode, A, B, KindA, KindB, Simplex, ExpansionSupportPool) then
+	if Mode == SUPPORT_MODE_PRIMITIVES and KindA ~= nil and KindB ~= nil then
+		PrimitiveSupportA = SelectPrimitiveSupportFunction(KindA)
+		PrimitiveSupportB = SelectPrimitiveSupportFunction(KindB)
+	end
+
+	if #Simplex < 4 and not ExpandSimplexToTetrahedron(
+		Mode,
+		A,
+		B,
+		PrimitiveSupportA,
+		PrimitiveSupportB,
+		Simplex,
+		ExpansionSupportPool
+	) then
 		return FallbackManifoldFromSimplex(Simplex), 0
 	end
 
@@ -1130,8 +1173,8 @@ local function ExpandPolytopeInternal(
 			A,
 			B,
 			BestFace.Normal,
-			KindA,
-			KindB,
+			PrimitiveSupportA,
+			PrimitiveSupportB,
 			AcquireSupportPoint(SupportPool)
 		)
 		local NewDistance : number = vector_dot(NewPoint.Point, BestFace.Normal)
