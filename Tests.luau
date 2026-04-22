@@ -821,6 +821,55 @@ local function ShapeCastClosestHitRegression()
 	Assert(math.abs((Hit :: any).Time - (1 / 6)) < 2e-2, "closest-hit regression should return the near wall impact time")
 end
 
+local function ShapeCastDeterministicTieBreakRegression()
+	local UpperWall = Collision.Shape.Box(CFrame.new(5, 3, 0), Vector3.new(2, 4, 8))
+	local LowerWall = Collision.Shape.Box(CFrame.new(5, -3, 0), Vector3.new(2, 4, 8))
+	local Hierarchy = Collision.BuildBoundingVolumeHierarchyFromBoxes({ UpperWall, LowerWall })
+	local MovingCapsule = Collision.Shape.Capsule(CFrame.new(0, 0, 0), 4, 1)
+
+	local Hit = Collision.CapsuleCastAgainstBoundingVolumeHierarchyBoxes(
+		Hierarchy,
+		MovingCapsule,
+		Vector3.new(10, 0, 0)
+	)
+	Assert(Hit ~= nil, "deterministic tie-break regression expects a hit")
+	Assert(
+		(Hit :: any).Data == LowerWall,
+		"shape cast should break simultaneous-hit ties deterministically instead of depending on traversal order"
+	)
+end
+
+local function CompareShapeCastScalar(A : number, B : number, Epsilon : number) : number
+	if A < B - Epsilon then
+		return -1
+	end
+	if A > B + Epsilon then
+		return 1
+	end
+	return 0
+end
+
+local function CompareShapeCastVector(A : Vector3?, B : Vector3?, Epsilon : number) : number
+	if A == nil or B == nil then
+		if A == B then
+			return 0
+		end
+		return if A ~= nil then -1 else 1
+	end
+
+	local XOrder : number = CompareShapeCastScalar(A.X, B.X, Epsilon)
+	if XOrder ~= 0 then
+		return XOrder
+	end
+
+	local YOrder : number = CompareShapeCastScalar(A.Y, B.Y, Epsilon)
+	if YOrder ~= 0 then
+		return YOrder
+	end
+
+	return CompareShapeCastScalar(A.Z, B.Z, Epsilon)
+end
+
 local function ChooseEarlierShapeCastHit(A : any?, B : any?) : any?
 	if A == nil then
 		return B
@@ -840,7 +889,27 @@ local function ChooseEarlierShapeCastHit(A : any?, B : any?) : any?
 		return if A.StartedOverlapping then A else B
 	end
 
-	return if A.Distance <= B.Distance then A else B
+	local DistanceOrder : number = CompareShapeCastScalar(A.Distance, B.Distance, 1e-4)
+	if DistanceOrder ~= 0 then
+		return if DistanceOrder < 0 then A else B
+	end
+
+	local ContactBOrder : number = CompareShapeCastVector(A.ContactB, B.ContactB, 1e-4)
+	if ContactBOrder ~= 0 then
+		return if ContactBOrder < 0 then A else B
+	end
+
+	local ContactAOrder : number = CompareShapeCastVector(A.ContactA, B.ContactA, 1e-4)
+	if ContactAOrder ~= 0 then
+		return if ContactAOrder < 0 then A else B
+	end
+
+	local NormalOrder : number = CompareShapeCastVector(A.Normal, B.Normal, 1e-4)
+	if NormalOrder ~= 0 then
+		return if NormalOrder < 0 then A else B
+	end
+
+	return A
 end
 
 local function RandomizedShapeCastParityRegression()
@@ -965,6 +1034,7 @@ local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "ShapeCastZeroDeltaRegression", Run = ShapeCastZeroDeltaRegression },
 	{ Name = "ShapeCastBroadPhaseFalsePositiveRegression", Run = ShapeCastBroadPhaseFalsePositiveRegression },
 	{ Name = "ShapeCastClosestHitRegression", Run = ShapeCastClosestHitRegression },
+	{ Name = "ShapeCastDeterministicTieBreakRegression", Run = ShapeCastDeterministicTieBreakRegression },
 	{ Name = "RandomizedShapeCastParityRegression", Run = RandomizedShapeCastParityRegression },
 	{ Name = "SegmentConstructorRegression", Run = SegmentConstructorRegression },
 	{ Name = "RandomizedSweepBroadPhaseRegression", Run = RandomizedSweepBroadPhaseRegression },

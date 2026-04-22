@@ -332,6 +332,37 @@ local function BuildShapeCastHit<DataType>(
 	}
 end
 
+local function CompareShapeCastScalar(A : number, B : number, Epsilon : number) : number
+	if A < B - Epsilon then
+		return -1
+	end
+	if A > B + Epsilon then
+		return 1
+	end
+	return 0
+end
+
+local function CompareShapeCastVector(A : Vector3?, B : Vector3?, Epsilon : number) : number
+	if A == nil or B == nil then
+		if A == B then
+			return 0
+		end
+		return if A ~= nil then -1 else 1
+	end
+
+	local XOrder : number = CompareShapeCastScalar(A.X, B.X, Epsilon)
+	if XOrder ~= 0 then
+		return XOrder
+	end
+
+	local YOrder : number = CompareShapeCastScalar(A.Y, B.Y, Epsilon)
+	if YOrder ~= 0 then
+		return YOrder
+	end
+
+	return CompareShapeCastScalar(A.Z, B.Z, Epsilon)
+end
+
 local function IsBetterShapeCastHit<DataType>(
 	Candidate : ShapeCastHit<DataType>,
 	Best : ShapeCastHit<DataType>?
@@ -351,7 +382,43 @@ local function IsBetterShapeCastHit<DataType>(
 		return Candidate.StartedOverlapping
 	end
 
-	return Candidate.Distance < Best.Distance
+	local DistanceOrder : number = CompareShapeCastScalar(
+		Candidate.Distance,
+		Best.Distance,
+		SHAPE_CAST_DISTANCE_EPSILON
+	)
+	if DistanceOrder ~= 0 then
+		return DistanceOrder < 0
+	end
+
+	local ContactBOrder : number = CompareShapeCastVector(
+		Candidate.ContactB,
+		Best.ContactB,
+		SHAPE_CAST_DISTANCE_EPSILON
+	)
+	if ContactBOrder ~= 0 then
+		return ContactBOrder < 0
+	end
+
+	local ContactAOrder : number = CompareShapeCastVector(
+		Candidate.ContactA,
+		Best.ContactA,
+		SHAPE_CAST_DISTANCE_EPSILON
+	)
+	if ContactAOrder ~= 0 then
+		return ContactAOrder < 0
+	end
+
+	local NormalOrder : number = CompareShapeCastVector(
+		Candidate.Normal,
+		Best.Normal,
+		SHAPE_CAST_DISTANCE_EPSILON
+	)
+	if NormalOrder ~= 0 then
+		return NormalOrder < 0
+	end
+
+	return false
 end
 
 local function GetShapeCastDistanceNormal(
