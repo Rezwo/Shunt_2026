@@ -3,8 +3,6 @@
 --!native
 
 local abs : (number) -> number = math.abs
-local huge : number = math.huge
-
 local table_create = table.create
 
 local vector_dot : (vector, vector) -> number = vector.dot
@@ -86,6 +84,8 @@ type Face = {
 	I3 : number,
 	Normal : vector,
 	Distance : number,
+	HeapIndex : number,
+	Order : number,
 }
 
 type Edge = {
@@ -98,6 +98,9 @@ type EpaScratch = {
 	ExpansionSupportPool : { SupportPoint },
 	Polytope : { SupportPoint },
 	Faces : { Face },
+	FaceHeap : { Face },
+	FaceHeapCount : number,
+	NextFaceOrder : number,
 	FacePool : { Face },
 	EdgePool : { Edge },
 	HorizonEdges : { Edge },
@@ -525,11 +528,21 @@ local function MakeFaceInto(Polytope : { SupportPoint }, I1 : number, I2 : numbe
 	Out.I3 = I3
 	Out.Normal = Normal
 	Out.Distance = Distance
+	Out.HeapIndex = 0
+	Out.Order = 0
 	return Out
 end
 
 local function MakeFace(Polytope : { SupportPoint }, I1 : number, I2 : number, I3 : number) : Face?
-	local Out : Face = {} :: any
+	local Out : Face = {
+		I1 = 0,
+		I2 = 0,
+		I3 = 0,
+		Normal = ZERO_VECTOR,
+		Distance = 0,
+		HeapIndex = 0,
+		Order = 0,
+	}
 	return MakeFaceInto(Polytope, I1, I2, I3, Out)
 end
 
@@ -553,13 +566,25 @@ local function AcquireFace(FacePool : { Face }) : Face
 	local Existing : Face? = FacePool[PoolCount]
 	if Existing then
 		FacePool[PoolCount] = nil :: any
+		Existing.HeapIndex = 0
+		Existing.Order = 0
 		return Existing
 	end
 
-	return {} :: any
+	return {
+		I1 = 0,
+		I2 = 0,
+		I3 = 0,
+		Normal = ZERO_VECTOR,
+		Distance = 0,
+		HeapIndex = 0,
+		Order = 0,
+	}
 end
 
 local function ReleaseFace(FacePool : { Face }, FaceData : Face)
+	FaceData.HeapIndex = 0
+	FaceData.Order = 0
 	FacePool[#FacePool + 1] = FaceData
 end
 
@@ -594,6 +619,9 @@ local function CreateEpaScratch() : EpaScratch
 		ExpansionSupportPool = table_create(4) :: { SupportPoint },
 		Polytope = table_create(POLYTOPE_MAX_ITERATIONS + 4) :: { SupportPoint },
 		Faces = table_create(32) :: { Face },
+		FaceHeap = table_create(32) :: { Face },
+		FaceHeapCount = 0,
+		NextFaceOrder = 0,
 		FacePool = table_create(32) :: { Face },
 		EdgePool = table_create(32) :: { Edge },
 		HorizonEdges = table_create(16) :: { Edge },
@@ -629,7 +657,11 @@ local function AcquireGjkScratch() : GjkScratch
 	return CreateGjkScratch()
 end
 
+local ClearFaceHeap : (Scratch : EpaScratch) -> ()
+
 local function ReleaseEpaScratch(Scratch : EpaScratch, InitialPolytopeCount : number)
+	ClearFaceHeap(Scratch)
+
 	local Faces : { Face } = Scratch.Faces
 	local FacePool : { Face } = Scratch.FacePool
 	for Index : number = #Faces, 1, -1 do
@@ -718,19 +750,119 @@ local function ComputeFaceContacts(Polytope : { SupportPoint }, Face : Face) : (
 	return ContactA, ContactB
 end
 
-local function FindClosestFace(Faces : { Face }) : Face?
-	local BestFace : Face? = nil
-	local BestDistance : number = huge
-
-	for Index : number = 1, #Faces do
-		local Face : Face = Faces[Index]
-		if Face.Distance < BestDistance then
-			BestDistance = Face.Distance
-			BestFace = Face
-		end
+local function FaceComesBefore(A : Face, B : Face) : boolean
+	if A.Distance ~= B.Distance then
+		return A.Distance < B.Distance
 	end
 
-	return BestFace
+	return A.Order < B.Order
+end
+
+local function SwapFaceHeapEntries(Heap : { Face }, AIndex : number, BIndex : number)
+	local FaceA : Face = Heap[AIndex]
+	local FaceB : Face = Heap[BIndex]
+	Heap[AIndex] = FaceB
+	Heap[BIndex] = FaceA
+	FaceA.HeapIndex = BIndex
+	FaceB.HeapIndex = AIndex
+end
+
+local function SiftFaceHeapUp(Heap : { Face }, Index : number)
+	while Index > 1 do
+		local ParentIndex : number = Index // 2
+		if not FaceComesBefore(Heap[Index], Heap[ParentIndex]) then
+			break
+		end
+
+		SwapFaceHeapEntries(Heap, Index, ParentIndex)
+		Index = ParentIndex
+	end
+end
+
+local function SiftFaceHeapDown(Heap : { Face }, Count : number, Index : number)
+	while true do
+		local LeftIndex : number = Index * 2
+		local RightIndex : number = LeftIndex + 1
+		local BestIndex : number = Index
+
+		if LeftIndex <= Count and FaceComesBefore(Heap[LeftIndex], Heap[BestIndex]) then
+			BestIndex = LeftIndex
+		end
+		if RightIndex <= Count and FaceComesBefore(Heap[RightIndex], Heap[BestIndex]) then
+			BestIndex = RightIndex
+		end
+
+		if BestIndex == Index then
+			break
+		end
+
+		SwapFaceHeapEntries(Heap, Index, BestIndex)
+		Index = BestIndex
+	end
+end
+
+local function InsertFaceHeap(Scratch : EpaScratch, FaceData : Face)
+	local Count : number = Scratch.FaceHeapCount + 1
+	local Heap : { Face } = Scratch.FaceHeap
+	Scratch.FaceHeapCount = Count
+	Heap[Count] = FaceData
+	FaceData.HeapIndex = Count
+	SiftFaceHeapUp(Heap, Count)
+end
+
+local function RemoveFaceHeap(Scratch : EpaScratch, FaceData : Face)
+	local Index : number = FaceData.HeapIndex
+	if Index <= 0 then
+		return
+	end
+
+	local Heap : { Face } = Scratch.FaceHeap
+	local Count : number = Scratch.FaceHeapCount
+	local LastFace : Face = Heap[Count]
+	Heap[Count] = nil :: any
+	Scratch.FaceHeapCount = Count - 1
+	FaceData.HeapIndex = 0
+
+	if Index >= Count then
+		return
+	end
+
+	Heap[Index] = LastFace
+	LastFace.HeapIndex = Index
+
+	local ParentIndex : number = Index // 2
+	if Index > 1 and FaceComesBefore(Heap[Index], Heap[ParentIndex]) then
+		SiftFaceHeapUp(Heap, Index)
+	else
+		SiftFaceHeapDown(Heap, Count - 1, Index)
+	end
+end
+
+local function PeekFaceHeap(Scratch : EpaScratch) : Face?
+	if Scratch.FaceHeapCount == 0 then
+		return nil
+	end
+
+	return Scratch.FaceHeap[1]
+end
+
+ClearFaceHeap = function(Scratch : EpaScratch)
+	local Heap : { Face } = Scratch.FaceHeap
+	for Index : number = Scratch.FaceHeapCount, 1, -1 do
+		local FaceData : Face = Heap[Index]
+		FaceData.HeapIndex = 0
+		Heap[Index] = nil :: any
+	end
+
+	Scratch.FaceHeapCount = 0
+	Scratch.NextFaceOrder = 0
+end
+
+local function AppendEpaFace(Scratch : EpaScratch, Faces : { Face }, FaceData : Face)
+	Scratch.NextFaceOrder += 1
+	FaceData.Order = Scratch.NextFaceOrder
+	Faces[#Faces + 1] = FaceData
+	InsertFaceHeap(Scratch, FaceData)
 end
 
 local function IntersectsInternal(
@@ -1085,7 +1217,7 @@ local function ExpandPolytopeInternal(
 		local FaceAOut : Face = AcquireFace(FacePool)
 		local FaceA : Face? = MakeFaceInto(Polytope, 1, 2, 3, FaceAOut)
 		if FaceA then
-			Faces[#Faces + 1] = FaceA
+			AppendEpaFace(Scratch, Faces, FaceA)
 		else
 			ReleaseFace(FacePool, FaceAOut)
 		end
@@ -1095,7 +1227,7 @@ local function ExpandPolytopeInternal(
 		local FaceBOut : Face = AcquireFace(FacePool)
 		local FaceB : Face? = MakeFaceInto(Polytope, 1, 4, 2, FaceBOut)
 		if FaceB then
-			Faces[#Faces + 1] = FaceB
+			AppendEpaFace(Scratch, Faces, FaceB)
 		else
 			ReleaseFace(FacePool, FaceBOut)
 		end
@@ -1105,7 +1237,7 @@ local function ExpandPolytopeInternal(
 		local FaceCOut : Face = AcquireFace(FacePool)
 		local FaceC : Face? = MakeFaceInto(Polytope, 1, 3, 4, FaceCOut)
 		if FaceC then
-			Faces[#Faces + 1] = FaceC
+			AppendEpaFace(Scratch, Faces, FaceC)
 		else
 			ReleaseFace(FacePool, FaceCOut)
 		end
@@ -1115,19 +1247,19 @@ local function ExpandPolytopeInternal(
 		local FaceDOut : Face = AcquireFace(FacePool)
 		local FaceD : Face? = MakeFaceInto(Polytope, 2, 4, 3, FaceDOut)
 		if FaceD then
-			Faces[#Faces + 1] = FaceD
+			AppendEpaFace(Scratch, Faces, FaceD)
 		else
 			ReleaseFace(FacePool, FaceDOut)
 		end
 	end
 
-	local BestFace : Face? = FindClosestFace(Faces)
+	local BestFace : Face? = PeekFaceHeap(Scratch)
 	if BestFace == nil then
 		return FallbackManifoldFromSimplex(Polytope), InitialPolytopeCount
 	end
 
 	for _ = 1, POLYTOPE_MAX_ITERATIONS do
-		BestFace = FindClosestFace(Faces)
+		BestFace = PeekFaceHeap(Scratch)
 		if BestFace == nil then
 			break
 		end
@@ -1178,10 +1310,11 @@ local function ExpandPolytopeInternal(
 				AddUniqueEdge(HorizonEdges, Face.I2, Face.I3, EdgePool)
 				AddUniqueEdge(HorizonEdges, Face.I3, Face.I1, EdgePool)
 
+				RemoveFaceHeap(Scratch, Face)
 				local LastIndex : number = #Faces
-				ReleaseFace(FacePool, Face)
 				Faces[FaceIndex] = Faces[LastIndex]
 				Faces[LastIndex] = nil :: any
+				ReleaseFace(FacePool, Face)
 
 				-- Re-check the swapped-in face at this index. If we removed the last face,
 				-- clamp to the new end of the array.
@@ -1198,14 +1331,14 @@ local function ExpandPolytopeInternal(
 			local FaceOut : Face = AcquireFace(FacePool)
 			local NewFace : Face? = MakeFaceInto(Polytope, Edge.Start, Edge.Finish, NewIndex, FaceOut)
 			if NewFace ~= nil then
-				Faces[#Faces + 1] = NewFace
+				AppendEpaFace(Scratch, Faces, NewFace)
 			else
 				ReleaseFace(FacePool, FaceOut)
 			end
 		end
 	end
 
-	BestFace = FindClosestFace(Faces)
+	BestFace = PeekFaceHeap(Scratch)
 	if BestFace == nil then
 		return FallbackManifoldFromSimplex(Polytope), InitialPolytopeCount
 	end
