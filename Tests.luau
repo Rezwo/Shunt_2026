@@ -692,6 +692,75 @@ local function RaycastDegenerateDirectionRegression()
 	Assert(#All == 0, "zero-direction BVH raycast-all should return empty")
 end
 
+local function RaycastCapsuleNearParallelRegression()
+	local TargetCapsule = Collision.Capsule.New(CFrame.new(0, 0, 0), 10, 1)
+	local StartCapSphere = Collision.Sphere.New(CFrame.new(TargetCapsule.PointA), TargetCapsule.Radius)
+
+	local NearParallelHitOrigin : Vector3 = Vector3.new(0.25, -10, 0)
+	local NearParallelHitDirection : Vector3 = Vector3.new(1e-7, 1, 0)
+
+	local CapsuleHit : number? = Collision.RaycastAgainstCapsule(
+		NearParallelHitOrigin,
+		NearParallelHitDirection,
+		TargetCapsule
+	)
+	local SphereHit : number? = Collision.RaycastAgainstSphere(
+		NearParallelHitOrigin,
+		NearParallelHitDirection,
+		StartCapSphere
+	)
+
+	Assert(CapsuleHit ~= nil, "near-parallel capsule raycast should still hit the start cap")
+	Assert(SphereHit ~= nil, "near-parallel control sphere raycast should hit the start cap")
+	Assert(
+		math.abs((CapsuleHit :: number) - (SphereHit :: number)) < 1e-4,
+		"near-parallel capsule raycast should agree with the start-cap sphere hit distance"
+	)
+
+	local NearParallelMissOrigin : Vector3 = Vector3.new(1.5, -10, 0)
+	local NearParallelMissDirection : Vector3 = Vector3.new(1e-7, 1, 0)
+	Assert(
+		Collision.RaycastAgainstCapsule(NearParallelMissOrigin, NearParallelMissDirection, TargetCapsule) == nil,
+		"near-parallel capsule raycast should not report a false hit when the ray stays outside the radius"
+	)
+end
+
+local function ShapeCastAgainstBoundingVolumeHierarchyRegression()
+	local Wall = Collision.Shape.Box(CFrame.new(5, 0, 0), Vector3.new(2, 8, 8))
+	local Hierarchy = Collision.BuildBoundingVolumeHierarchyFromBoxes({ Wall })
+	local MovingCapsule = Collision.Shape.Capsule(CFrame.new(0, 0, 0), 4, 1)
+
+	local Hit = Collision.CapsuleCastAgainstBoundingVolumeHierarchyBoxes(
+		Hierarchy,
+		MovingCapsule,
+		Vector3.new(10, 0, 0)
+	)
+	Assert(Hit ~= nil, "capsule cast should hit the wall box")
+	Assert((Hit :: any).Data == Wall, "capsule cast should return the hit box")
+	Assert(not (Hit :: any).StartedOverlapping, "capsule cast should not report a clean sweep as started-overlapping")
+	Assert(math.abs((Hit :: any).Time - 0.3) < 2e-2, "capsule cast should hit at the expected normalized time")
+	Assert(math.abs((Hit :: any).Distance - 3) < 2e-1, "capsule cast distance should match the traveled distance to impact")
+	Assert((Hit :: any).Normal ~= nil and ((Hit :: any).Normal :: Vector3).X > 0.9, "capsule cast normal should point from the capsule toward the box")
+
+	local Miss = Collision.CapsuleCastAgainstBoundingVolumeHierarchyBoxes(
+		Hierarchy,
+		MovingCapsule,
+		Vector3.new(-10, 0, 0)
+	)
+	Assert(Miss == nil, "capsule cast moving away from the wall should miss")
+
+	local OverlapWall = Collision.Shape.Box(CFrame.new(0.5, 0, 0), Vector3.new(2, 8, 8))
+	local OverlapHierarchy = Collision.BuildBoundingVolumeHierarchyFromBoxes({ OverlapWall })
+	local OverlapHit = Collision.CapsuleCastAgainstBoundingVolumeHierarchyBoxes(
+		OverlapHierarchy,
+		MovingCapsule,
+		Vector3.zero
+	)
+	Assert(OverlapHit ~= nil, "capsule cast should report a hit when starting overlapped")
+	Assert((OverlapHit :: any).StartedOverlapping, "start-overlap capsule cast should set StartedOverlapping")
+	Assert((OverlapHit :: any).Time == 0 and (OverlapHit :: any).Distance == 0, "start-overlap capsule cast should return immediate impact")
+end
+
 local function SegmentConstructorRegression()
 	local Capsule = Collision.Capsule.FromPoints(Vector3.new(-5, 0, 0), Vector3.new(5, 0, 0), 1)
 	local Cylinder = Collision.Cylinder.FromPoints(Vector3.new(-5, 0, 0), Vector3.new(5, 0, 0), 1)
@@ -719,6 +788,8 @@ local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "ConvexSolverDegenerateManifoldRegression", Run = ConvexSolverDegenerateManifoldRegression },
 	{ Name = "ConvexSolverDistanceRegression", Run = ConvexSolverDistanceRegression },
 	{ Name = "RaycastDegenerateDirectionRegression", Run = RaycastDegenerateDirectionRegression },
+	{ Name = "RaycastCapsuleNearParallelRegression", Run = RaycastCapsuleNearParallelRegression },
+	{ Name = "ShapeCastAgainstBoundingVolumeHierarchyRegression", Run = ShapeCastAgainstBoundingVolumeHierarchyRegression },
 	{ Name = "SegmentConstructorRegression", Run = SegmentConstructorRegression },
 	{ Name = "RandomizedSweepBroadPhaseRegression", Run = RandomizedSweepBroadPhaseRegression },
 	{ Name = "RandomizedConvexParityRegression", Run = RandomizedConvexParityRegression },

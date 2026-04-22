@@ -184,6 +184,15 @@ export type CylinderShape = ShapeModule.CylinderShape
 export type SphereShape = ShapeModule.SphereShape
 export type CollisionResult = CollisionResult.CollisionResult
 export type ShapeRaycastResult = CollisionResult.ShapeRaycastResult
+export type ShapeCastHit<DataType> = {
+	Data : DataType,
+	Time : number,
+	Distance : number,
+	Normal : Vector3?,
+	ContactA : Vector3?,
+	ContactB : Vector3?,
+	StartedOverlapping : boolean,
+}
 export type PriorityQueue<T> = PriorityQueue.PriorityQueue<T>
 export type SweepAndPrune<DataType> = SweepAndPrune.SweepAndPrune<DataType>
 export type ConvexSupportFunction = ConvexSolver.SupportFunction
@@ -194,6 +203,12 @@ export type GJKSupportFunction = ConvexSupportFunction
 export type GJKSupportPoint = ConvexSupportPoint
 export type GJKResult = ConvexIntersectionResult
 export type GJKEPAResult = ConvexManifoldResult
+
+local SHAPE_CAST_MAX_ITERATIONS : number = 64
+local SHAPE_CAST_DISTANCE_EPSILON : number = 1e-4
+local SHAPE_CAST_ADVANCE_EPSILON : number = 1e-6
+local SHAPE_CAST_PROJECTION_EPSILON : number = 1e-8
+local SHAPE_CAST_TIME_EPSILON : number = 1e-6
 
 local Collision = {}
 
@@ -217,6 +232,193 @@ Collision.Debug = Debug
 Collision.GetConvexSupportFunction = GetConvexSupportFunctionForShape
 Collision.GetConvexSupportFunctionForShape = GetConvexSupportFunctionForShape
 Collision.GetSupportFunctionForShape = GetConvexSupportFunctionForShape
+
+local function GetShapeAABB(TargetShape : ShapeModule.Shape) : (vector, vector)
+	if TargetShape.Kind == "Box" then
+		local TargetBox : Box = TargetShape :: Box
+		local AMin : Vector3 = TargetBox.AABBMin
+		local AMax : Vector3 = TargetBox.AABBMax
+		return vector_create(AMin.X, AMin.Y, AMin.Z), vector_create(AMax.X, AMax.Y, AMax.Z)
+	elseif TargetShape.Kind == "Capsule" then
+		local TargetCapsule : Capsule = TargetShape :: Capsule
+		local PointA : Vector3 = TargetCapsule.PointA
+		local PointB : Vector3 = TargetCapsule.PointB
+		local Radius : number = TargetCapsule.Radius
+		return vector_create(
+			min(PointA.X, PointB.X) - Radius,
+			min(PointA.Y, PointB.Y) - Radius,
+			min(PointA.Z, PointB.Z) - Radius
+		), vector_create(
+			max(PointA.X, PointB.X) + Radius,
+			max(PointA.Y, PointB.Y) + Radius,
+			max(PointA.Z, PointB.Z) + Radius
+		)
+	elseif TargetShape.Kind == "Cylinder" then
+		local TargetCylinder : Cylinder = TargetShape :: Cylinder
+		local Center : Vector3 = TargetCylinder.Position
+		local Axis : Vector3 = TargetCylinder.AxisDirection
+		local HalfHeight : number = TargetCylinder.Height * 0.5
+		local Radius : number = TargetCylinder.Radius
+
+		local UX : number = Axis.X
+		local UY : number = Axis.Y
+		local UZ : number = Axis.Z
+
+		local ExtX : number = abs(UX) * HalfHeight + Radius * sqrt(max(0, 1 - UX * UX))
+		local ExtY : number = abs(UY) * HalfHeight + Radius * sqrt(max(0, 1 - UY * UY))
+		local ExtZ : number = abs(UZ) * HalfHeight + Radius * sqrt(max(0, 1 - UZ * UZ))
+
+		return vector_create(Center.X - ExtX, Center.Y - ExtY, Center.Z - ExtZ),
+			vector_create(Center.X + ExtX, Center.Y + ExtY, Center.Z + ExtZ)
+	end
+
+	local TargetSphere : Sphere = TargetShape :: Sphere
+	local Radius : number = TargetSphere.Radius
+	local Center : Vector3 = TargetSphere.Position
+	return vector_create(Center.X - Radius, Center.Y - Radius, Center.Z - Radius),
+		vector_create(Center.X + Radius, Center.Y + Radius, Center.Z + Radius)
+end
+
+local function GetSweptShapeAABB(TargetShape : ShapeModule.Shape, Delta : Vector3) : (vector, vector)
+	local Minimum : vector, Maximum : vector = GetShapeAABB(TargetShape)
+	local DeltaVector : vector = ToNativeVector(Delta)
+	local ShiftedMinimum : vector = Minimum + DeltaVector
+	local ShiftedMaximum : vector = Maximum + DeltaVector
+	return vector_min(Minimum, ShiftedMinimum), vector_max(Maximum, ShiftedMaximum)
+end
+
+local function CloneShape(TargetShape : ShapeModule.Shape) : ShapeModule.Shape
+	if TargetShape.Kind == "Box" then
+		local TargetBox : Box = TargetShape :: Box
+		return ShapeModule.Box(TargetBox.CoordinateFrame, TargetBox.Size)
+	elseif TargetShape.Kind == "Capsule" then
+		local TargetCapsule : Capsule = TargetShape :: Capsule
+		return ShapeModule.Capsule(TargetCapsule.CoordinateFrame, TargetCapsule.Height, TargetCapsule.Radius)
+	elseif TargetShape.Kind == "Cylinder" then
+		local TargetCylinder : Cylinder = TargetShape :: Cylinder
+		return ShapeModule.Cylinder(TargetCylinder.CoordinateFrame, TargetCylinder.Height, TargetCylinder.Radius)
+	end
+
+	local TargetSphere : Sphere = TargetShape :: Sphere
+	return ShapeModule.Sphere(TargetSphere.CoordinateFrame, TargetSphere.Radius)
+end
+
+local function BuildShapeCastHit<DataType>(
+	Data : DataType,
+	Time : number,
+	DeltaMagnitude : number,
+	Normal : Vector3?,
+	ContactA : Vector3?,
+	ContactB : Vector3?,
+	StartedOverlapping : boolean
+) : ShapeCastHit<DataType>
+	local ClampedTime : number = clamp(Time, 0, 1)
+	return {
+		Data = Data,
+		Time = ClampedTime,
+		Distance = DeltaMagnitude * ClampedTime,
+		Normal = Normal,
+		ContactA = ContactA,
+		ContactB = ContactB,
+		StartedOverlapping = StartedOverlapping,
+	}
+end
+
+local function IsBetterShapeCastHit<DataType>(
+	Candidate : ShapeCastHit<DataType>,
+	Best : ShapeCastHit<DataType>?
+) : boolean
+	if Best == nil then
+		return true
+	end
+
+	if Candidate.Time < Best.Time - SHAPE_CAST_TIME_EPSILON then
+		return true
+	end
+	if Candidate.Time > Best.Time + SHAPE_CAST_TIME_EPSILON then
+		return false
+	end
+
+	if Candidate.StartedOverlapping ~= Best.StartedOverlapping then
+		return Candidate.StartedOverlapping
+	end
+
+	return Candidate.Distance < Best.Distance
+end
+
+local function ConservativeAdvanceShapeCast(
+	MovingShape : ShapeModule.Shape,
+	Delta : Vector3,
+	TargetShape : ShapeModule.Shape
+) : (boolean, number?, Vector3?, Vector3?, Vector3?, boolean)
+	local InitialResult : CollisionResult = Collision.TestShapeAgainstShapeResult(MovingShape, TargetShape)
+	if InitialResult.Hit then
+		return true, 0, InitialResult.Normal, InitialResult.ContactA, InitialResult.ContactB, true
+	end
+
+	local DeltaVector : vector = ToNativeVector(Delta)
+	local DeltaMagnitude : number = vector_magnitude(DeltaVector)
+	if DeltaMagnitude <= 1e-12 then
+		return false, nil, nil, nil, nil, false
+	end
+
+	local StartCoordinateFrame : CFrame = MovingShape.CoordinateFrame
+	local MutableShape : ShapeModule.Shape = CloneShape(MovingShape)
+	local MutableDynamic : any = MutableShape
+	local Time : number = 0
+
+	for _ = 1, SHAPE_CAST_MAX_ITERATIONS do
+		local Hit : boolean, Separation : number, NormalVector : vector?, ClosestA : vector?, ClosestB : vector? =
+			ConvexSolver.DistancePrimitives(MutableShape.Kind, MutableShape, TargetShape.Kind, TargetShape)
+
+		if Hit then
+			local ResultData : CollisionResult = Collision.TestShapeAgainstShapeResult(MutableShape, TargetShape)
+			if ResultData.Hit then
+				return true, Time, ResultData.Normal, ResultData.ContactA, ResultData.ContactB, false
+			end
+
+			return true,
+				Time,
+				if NormalVector == nil then nil else ToVector3(NormalVector),
+				if ClosestA == nil then nil else ToVector3(ClosestA),
+				if ClosestB == nil then nil else ToVector3(ClosestB),
+				false
+		end
+
+		if Separation <= SHAPE_CAST_DISTANCE_EPSILON then
+			return true,
+				Time,
+				if NormalVector == nil then nil else ToVector3(NormalVector),
+				if ClosestA == nil then nil else ToVector3(ClosestA),
+				if ClosestB == nil then nil else ToVector3(ClosestB),
+				false
+		end
+
+		if NormalVector == nil then
+			return false, nil, nil, nil, nil, false
+		end
+
+		local MotionProjection : number = vector_dot(NormalVector, DeltaVector)
+		if MotionProjection <= SHAPE_CAST_PROJECTION_EPSILON then
+			return false, nil, nil, nil, nil, false
+		end
+
+		local AdvanceTime : number = Separation / MotionProjection
+		if AdvanceTime <= SHAPE_CAST_ADVANCE_EPSILON then
+			return false, nil, nil, nil, nil, false
+		end
+
+		local NextTime : number = Time + AdvanceTime
+		if NextTime > 1 + SHAPE_CAST_TIME_EPSILON then
+			return false, nil, nil, nil, nil, false
+		end
+
+		Time = clamp(NextTime, 0, 1)
+		MutableDynamic:UpdateCoordinateFrame(StartCoordinateFrame + Delta * Time)
+	end
+
+	return false, nil, nil, nil, nil, false
+end
 
 function Collision.TestConvexShapes(ShapeA : ShapeModule.Shape, ShapeB : ShapeModule.Shape) : boolean
 	local CombinedBoundingRadius : number = ShapeA.BoundingRadius + ShapeB.BoundingRadius
@@ -1203,6 +1405,84 @@ function Collision.RaycastAllAgainstBoundingVolumeHierarchy<DataType>(
 		return table_create(0) :: { RaycastHit<DataType> }
 	end
 	return BoundingVolumeHierarchy.RaycastAll(Hierarchy, OriginVector, DirectionVector, MaximumDistance)
+end
+
+function Collision.ShapeCastAgainstBoundingVolumeHierarchy<DataType>(
+	Hierarchy : BoundingVolumeHierarchy<DataType>,
+	MovingShape : ShapeModule.Shape,
+	Delta : Vector3,
+	GetShapeFromData : (DataType) -> ShapeModule.Shape,
+	IgnoreData : DataType?
+) : ShapeCastHit<DataType>?
+	local DeltaMagnitude : number = Delta.Magnitude
+	local SweepMinimum : vector, SweepMaximum : vector = GetSweptShapeAABB(MovingShape, Delta)
+	local Candidates : { DataType } = BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox(
+		Hierarchy,
+		SweepMinimum,
+		SweepMaximum
+	)
+
+	local BestHit : ShapeCastHit<DataType>? = nil
+
+	for Index : number = 1, #Candidates do
+		local Candidate : DataType = Candidates[Index]
+		if IgnoreData ~= nil and Candidate == IgnoreData then
+			continue
+		end
+
+		local CandidateShape : ShapeModule.Shape = GetShapeFromData(Candidate)
+		local Hit : boolean, Time : number?, Normal : Vector3?, ContactA : Vector3?, ContactB : Vector3?, StartedOverlapping : boolean =
+			ConservativeAdvanceShapeCast(MovingShape, Delta, CandidateShape)
+
+		if Hit and Time ~= nil then
+			local CandidateHit : ShapeCastHit<DataType> = BuildShapeCastHit(
+				Candidate,
+				Time,
+				DeltaMagnitude,
+				Normal,
+				ContactA,
+				ContactB,
+				StartedOverlapping
+			)
+
+			if IsBetterShapeCastHit(CandidateHit, BestHit) then
+				BestHit = CandidateHit
+			end
+		end
+	end
+
+	return BestHit
+end
+
+function Collision.ShapeCastAgainstBoundingVolumeHierarchyBoxes(
+	Hierarchy : BoundingVolumeHierarchy<Box>,
+	MovingShape : ShapeModule.Shape,
+	Delta : Vector3,
+	IgnoreBox : Box?
+) : ShapeCastHit<Box>?
+	return Collision.ShapeCastAgainstBoundingVolumeHierarchy(
+		Hierarchy,
+		MovingShape,
+		Delta,
+		function(TargetBox : Box) : ShapeModule.Shape
+			return ShapeModule.Box(TargetBox.CoordinateFrame, TargetBox.Size)
+		end,
+		IgnoreBox
+	)
+end
+
+function Collision.CapsuleCastAgainstBoundingVolumeHierarchyBoxes(
+	Hierarchy : BoundingVolumeHierarchy<Box>,
+	MovingCapsule : Capsule,
+	Delta : Vector3,
+	IgnoreBox : Box?
+) : ShapeCastHit<Box>?
+	return Collision.ShapeCastAgainstBoundingVolumeHierarchyBoxes(
+		Hierarchy,
+		(MovingCapsule :: any) :: ShapeModule.Shape,
+		Delta,
+		IgnoreBox
+	)
 end
 
 -- Shape dispatch setup
