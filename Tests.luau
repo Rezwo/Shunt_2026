@@ -814,6 +814,118 @@ local function ShapeCastClosestHitRegression()
 	Assert(math.abs((Hit :: any).Time - 0.25) < 2e-2, "closest-hit regression should return the near wall impact time")
 end
 
+local function ChooseEarlierShapeCastHit(A : any?, B : any?) : any?
+	if A == nil then
+		return B
+	end
+	if B == nil then
+		return A
+	end
+
+	if A.Time < B.Time - 1e-6 then
+		return A
+	end
+	if B.Time < A.Time - 1e-6 then
+		return B
+	end
+
+	if A.StartedOverlapping ~= B.StartedOverlapping then
+		return if A.StartedOverlapping then A else B
+	end
+
+	return if A.Distance <= B.Distance then A else B
+end
+
+local function RandomizedShapeCastParityRegression()
+	math.randomseed(2468)
+	math.random()
+
+	for Iteration : number = 1, 12 do
+		local Boxes : { any } = table.create(8)
+		local SingleHierarchies : { any } = table.create(8)
+
+		for Index : number = 1, 8 do
+			local NewBox = Collision.Shape.Box(
+				CFrame.new(
+					math.random(-12, 12),
+					math.random(-8, 8),
+					math.random(-8, 8)
+				) * CFrame.Angles(
+					math.random() * math.pi * 0.35,
+					math.random() * math.pi * 0.35,
+					math.random() * math.pi * 0.35
+				),
+				Vector3.new(
+					math.random(2, 6),
+					math.random(2, 6),
+					math.random(2, 6)
+				)
+			)
+
+			Boxes[Index] = NewBox
+			SingleHierarchies[Index] = Collision.BuildBoundingVolumeHierarchyFromBoxes({ NewBox })
+		end
+
+		local CombinedHierarchy = Collision.BuildBoundingVolumeHierarchyFromBoxes(Boxes)
+		local MovingCapsule = Collision.Shape.Capsule(
+			CFrame.new(
+				math.random(-10, 10),
+				math.random(-6, 6),
+				math.random(-6, 6)
+			) * CFrame.Angles(
+				math.random() * math.pi * 0.35,
+				math.random() * math.pi * 0.35,
+				math.random() * math.pi * 0.35
+			),
+			math.random(3, 7),
+			math.random(1, 2)
+		)
+		local Delta : Vector3 = Vector3.new(
+			math.random(-10, 10),
+			math.random(-6, 6),
+			math.random(-6, 6)
+		)
+
+		local CombinedHit = Collision.CapsuleCastAgainstBoundingVolumeHierarchyBoxes(
+			CombinedHierarchy,
+			MovingCapsule,
+			Delta
+		)
+
+		local BruteForceHit : any? = nil
+		for Index : number = 1, #Boxes do
+			local CandidateHit = Collision.CapsuleCastAgainstBoundingVolumeHierarchyBoxes(
+				SingleHierarchies[Index],
+				MovingCapsule,
+				Delta
+			)
+			BruteForceHit = ChooseEarlierShapeCastHit(BruteForceHit, CandidateHit)
+		end
+
+		if BruteForceHit == nil then
+			Assert(CombinedHit == nil, `randomized shape cast parity iteration {Iteration}: expected no hit`)
+		else
+			Assert(CombinedHit ~= nil, `randomized shape cast parity iteration {Iteration}: expected a hit`)
+			Assert(
+				(CombinedHit :: any).Data == BruteForceHit.Data,
+				`randomized shape cast parity iteration {Iteration}: wrong hit target`
+			)
+			Assert(
+				math.abs((CombinedHit :: any).Time - BruteForceHit.Time) < 2e-2,
+				`randomized shape cast parity iteration {Iteration}: hit time should match brute-force per-candidate cast`
+			)
+			Assert(
+				math.abs((CombinedHit :: any).Distance - BruteForceHit.Distance) < 2e-1,
+				`randomized shape cast parity iteration {Iteration}: hit distance should match brute-force per-candidate cast`
+			)
+			Assert(
+				(CombinedHit :: any).StartedOverlapping == BruteForceHit.StartedOverlapping,
+				`randomized shape cast parity iteration {Iteration}: StartedOverlapping should match brute-force result`
+			)
+		end
+	end
+end
+
 local function SegmentConstructorRegression()
 	local Capsule = Collision.Capsule.FromPoints(Vector3.new(-5, 0, 0), Vector3.new(5, 0, 0), 1)
 	local Cylinder = Collision.Cylinder.FromPoints(Vector3.new(-5, 0, 0), Vector3.new(5, 0, 0), 1)
@@ -846,6 +958,7 @@ local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "ShapeCastZeroDeltaRegression", Run = ShapeCastZeroDeltaRegression },
 	{ Name = "ShapeCastBroadPhaseFalsePositiveRegression", Run = ShapeCastBroadPhaseFalsePositiveRegression },
 	{ Name = "ShapeCastClosestHitRegression", Run = ShapeCastClosestHitRegression },
+	{ Name = "RandomizedShapeCastParityRegression", Run = RandomizedShapeCastParityRegression },
 	{ Name = "SegmentConstructorRegression", Run = SegmentConstructorRegression },
 	{ Name = "RandomizedSweepBroadPhaseRegression", Run = RandomizedSweepBroadPhaseRegression },
 	{ Name = "RandomizedConvexParityRegression", Run = RandomizedConvexParityRegression },
