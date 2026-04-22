@@ -93,7 +93,18 @@ type Edge = {
 	Finish : number,
 }
 
+type EpaScratch = {
+	SupportPool : { SupportPoint },
+	Polytope : { SupportPoint },
+	Faces : { Face },
+	FacePool : { Face },
+	EdgePool : { Edge },
+	HorizonEdges : { Edge },
+}
+
 local ConvexSolver = {}
+
+local EpaScratchPool : { EpaScratch } = table_create(4) :: { EpaScratch }
 
 local function ToNativeVector(Value : Vector3) : vector
 	return vector_create(Value.X, Value.Y, Value.Z)
@@ -570,6 +581,53 @@ local function AddUniqueEdge(Edges : { Edge }, Start : number, Finish : number, 
 	Edges[#Edges + 1] = NewEdge
 end
 
+local function CreateEpaScratch() : EpaScratch
+	return {
+		SupportPool = table_create(8) :: { SupportPoint },
+		Polytope = table_create(POLYTOPE_MAX_ITERATIONS + 4) :: { SupportPoint },
+		Faces = table_create(32) :: { Face },
+		FacePool = table_create(32) :: { Face },
+		EdgePool = table_create(32) :: { Edge },
+		HorizonEdges = table_create(16) :: { Edge },
+	}
+end
+
+local function AcquireEpaScratch() : EpaScratch
+	local PoolCount : number = #EpaScratchPool
+	local Scratch : EpaScratch? = EpaScratchPool[PoolCount]
+	if Scratch then
+		EpaScratchPool[PoolCount] = nil :: any
+		return Scratch
+	end
+
+	return CreateEpaScratch()
+end
+
+local function ReleaseEpaScratch(Scratch : EpaScratch, InitialPolytopeCount : number)
+	local Faces : { Face } = Scratch.Faces
+	local FacePool : { Face } = Scratch.FacePool
+	for Index : number = #Faces, 1, -1 do
+		ReleaseFace(FacePool, Faces[Index])
+		Faces[Index] = nil :: any
+	end
+
+	ClearEdges(Scratch.HorizonEdges, Scratch.EdgePool)
+
+	local Polytope : { SupportPoint } = Scratch.Polytope
+	local SupportPool : { SupportPoint } = Scratch.SupportPool
+	for Index : number = #Polytope, InitialPolytopeCount + 1, -1 do
+		local PointData : SupportPoint = Polytope[Index]
+		ReleaseSupportPoint(SupportPool, PointData)
+		Polytope[Index] = nil :: any
+	end
+
+	for Index : number = InitialPolytopeCount, 1, -1 do
+		Polytope[Index] = nil :: any
+	end
+
+	EpaScratchPool[#EpaScratchPool + 1] = Scratch
+end
+
 local function ComputeBarycentricCoordinates(
 	Polytope : { SupportPoint },
 	Face : Face
@@ -940,23 +998,26 @@ local function ExpandPolytopeInternal(
 	B : SupportFunction | Primitive,
 	KindA : PrimitiveKind?,
 	KindB : PrimitiveKind?,
-	Simplex : { SupportPoint }
-) : ManifoldResult
-	local SupportPool : { SupportPoint } = table_create(8) :: { SupportPoint }
+	Simplex : { SupportPoint },
+	Scratch : EpaScratch
+) : (ManifoldResult, number)
+	local ExpansionSupportPool : { SupportPoint } = table_create(4) :: { SupportPoint }
 
-	if #Simplex < 4 and not ExpandSimplexToTetrahedron(Mode, A, B, KindA, KindB, Simplex, SupportPool) then
-		return FallbackManifoldFromSimplex(Simplex)
+	if #Simplex < 4 and not ExpandSimplexToTetrahedron(Mode, A, B, KindA, KindB, Simplex, ExpansionSupportPool) then
+		return FallbackManifoldFromSimplex(Simplex), 0
 	end
 
-	local Polytope : { SupportPoint } = table_create(POLYTOPE_MAX_ITERATIONS + 4) :: { SupportPoint }
-	Polytope[1] = Simplex[1]
-	Polytope[2] = Simplex[2]
-	Polytope[3] = Simplex[3]
-	Polytope[4] = Simplex[4]
+	local SupportPool : { SupportPoint } = Scratch.SupportPool
+	local Polytope : { SupportPoint } = Scratch.Polytope
+	local Faces : { Face } = Scratch.Faces
+	local FacePool : { Face } = Scratch.FacePool
+	local EdgePool : { Edge } = Scratch.EdgePool
+	local HorizonEdges : { Edge } = Scratch.HorizonEdges
+	local InitialPolytopeCount : number = #Simplex
 
-	local Faces : { Face } = table_create(32) :: { Face }
-	local FacePool : { Face } = table_create(32) :: { Face }
-	local EdgePool : { Edge } = table_create(32) :: { Edge }
+	for Index : number = 1, InitialPolytopeCount do
+		Polytope[Index] = Simplex[Index]
+	end
 
 	do
 		local FaceAOut : Face = AcquireFace(FacePool)
@@ -1000,10 +1061,8 @@ local function ExpandPolytopeInternal(
 
 	local BestFace : Face? = FindClosestFace(Faces)
 	if BestFace == nil then
-		return FallbackManifoldFromSimplex(Polytope)
+		return FallbackManifoldFromSimplex(Polytope), InitialPolytopeCount
 	end
-
-	local HorizonEdges : { Edge } = table_create(16) :: { Edge }
 
 	for _ = 1, POLYTOPE_MAX_ITERATIONS do
 		BestFace = FindClosestFace(Faces)
@@ -1030,7 +1089,7 @@ local function ExpandPolytopeInternal(
 				Normal = BestFace.Normal,
 				ContactA = ContactA,
 				ContactB = ContactB,
-			}
+			}, InitialPolytopeCount
 		end
 
 		if ContainsSupportPoint(Polytope, NewPoint) then
@@ -1041,7 +1100,7 @@ local function ExpandPolytopeInternal(
 				Normal = BestFace.Normal,
 				ContactA = ContactA,
 				ContactB = ContactB,
-			}
+			}, InitialPolytopeCount
 		end
 
 		local NewIndex : number = #Polytope + 1
@@ -1086,7 +1145,7 @@ local function ExpandPolytopeInternal(
 
 	BestFace = FindClosestFace(Faces)
 	if BestFace == nil then
-		return FallbackManifoldFromSimplex(Polytope)
+		return FallbackManifoldFromSimplex(Polytope), InitialPolytopeCount
 	end
 
 	local ContactA : vector, ContactB : vector = ComputeFaceContacts(Polytope, BestFace)
@@ -1095,7 +1154,7 @@ local function ExpandPolytopeInternal(
 		Normal = BestFace.Normal,
 		ContactA = ContactA,
 		ContactB = ContactB,
-	}
+	}, InitialPolytopeCount
 end
 
 function ConvexSolver.Intersects(SupportA : SupportFunction, SupportB : SupportFunction) : (boolean, { SupportPoint })
@@ -1116,7 +1175,11 @@ function ConvexSolver.ExpandPolytope(
 	SupportB : SupportFunction,
 	Simplex : { SupportPoint }
 ) : ManifoldResult
-	return ExpandPolytopeInternal(SUPPORT_MODE_FUNCTIONS, SupportA, SupportB, nil, nil, Simplex)
+	local Scratch : EpaScratch = AcquireEpaScratch()
+	local Result : ManifoldResult, InitialPolytopeCount : number =
+		ExpandPolytopeInternal(SUPPORT_MODE_FUNCTIONS, SupportA, SupportB, nil, nil, Simplex, Scratch)
+	ReleaseEpaScratch(Scratch, InitialPolytopeCount)
+	return Result
 end
 
 function ConvexSolver.ExpandPrimitivePolytope(
@@ -1126,7 +1189,11 @@ function ConvexSolver.ExpandPrimitivePolytope(
 	PrimitiveB : Primitive,
 	Simplex : { SupportPoint }
 ) : ManifoldResult
-	return ExpandPolytopeInternal(SUPPORT_MODE_PRIMITIVES, PrimitiveA, PrimitiveB, KindA, KindB, Simplex)
+	local Scratch : EpaScratch = AcquireEpaScratch()
+	local Result : ManifoldResult, InitialPolytopeCount : number =
+		ExpandPolytopeInternal(SUPPORT_MODE_PRIMITIVES, PrimitiveA, PrimitiveB, KindA, KindB, Simplex, Scratch)
+	ReleaseEpaScratch(Scratch, InitialPolytopeCount)
+	return Result
 end
 
 function ConvexSolver.Distance(SupportA : SupportFunction, SupportB : SupportFunction) : (boolean, number, vector?, vector?, vector?)
