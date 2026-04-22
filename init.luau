@@ -26,6 +26,7 @@ local max : (...number) -> number = math.max
 local huge : number = math.huge
 
 local table_create = table.create
+local table_sort = table.sort
 
 local vector_dot : (vector, vector) -> number = vector.dot
 local vector_cross : (vector, vector) -> vector = vector.cross
@@ -457,6 +458,38 @@ local function GetShapeCastBoxFaceNormal(TargetBox : Box, AxisIndex : number, Si
 	return ToVector3(TargetBox.ZAxis) * Sign
 end
 
+local function SphereCastBoxDistanceSquaredAtTime(
+	LocalOrigin : Vector3,
+	LocalDelta : Vector3,
+	HalfSize : Vector3,
+	Time : number
+) : number
+	local LocalPoint : Vector3 = LocalOrigin + LocalDelta * Time
+
+	local DX : number = 0
+	if LocalPoint.X < -HalfSize.X then
+		DX = LocalPoint.X + HalfSize.X
+	elseif LocalPoint.X > HalfSize.X then
+		DX = LocalPoint.X - HalfSize.X
+	end
+
+	local DY : number = 0
+	if LocalPoint.Y < -HalfSize.Y then
+		DY = LocalPoint.Y + HalfSize.Y
+	elseif LocalPoint.Y > HalfSize.Y then
+		DY = LocalPoint.Y - HalfSize.Y
+	end
+
+	local DZ : number = 0
+	if LocalPoint.Z < -HalfSize.Z then
+		DZ = LocalPoint.Z + HalfSize.Z
+	elseif LocalPoint.Z > HalfSize.Z then
+		DZ = LocalPoint.Z - HalfSize.Z
+	end
+
+	return DX * DX + DY * DY + DZ * DZ
+end
+
 local function SweepSphereAgainstBox(
 	MovingSphere : Sphere,
 	Delta : Vector3,
@@ -482,119 +515,186 @@ local function SweepSphereAgainstBox(
 	local LocalOrigin : Vector3 = PointToObjectSpace(TargetBox.CoordinateFrame, MovingSphere.Position)
 	local LocalDelta : Vector3 = VectorToObjectSpace(TargetBox.CoordinateFrame, Delta)
 	local HalfSize : Vector3 = TargetBox.HalfSize
-	local ExpandedHalf : Vector3 = Vector3_new(
-		HalfSize.X + MovingSphere.Radius,
-		HalfSize.Y + MovingSphere.Radius,
-		HalfSize.Z + MovingSphere.Radius
-	)
+	local RadiusSquared : number = MovingSphere.Radius * MovingSphere.Radius
+	local Breakpoints : { number } = table_create(8) :: { number }
+	local BreakpointCount : number = 2
+	Breakpoints[1] = 0
+	Breakpoints[2] = 1
 
-	local TEnter : number = 0
-	local TExit : number = 1
-	local HitAxis : number = 1
-	local HitSign : number = 1
+	local function AddBreakpoint(Value : number)
+		if Value <= 0 or Value >= 1 then
+			return
+		end
 
-	if abs(LocalDelta.X) < 1e-8 then
-		if LocalOrigin.X < -ExpandedHalf.X or LocalOrigin.X > ExpandedHalf.X then
-			return false, nil, nil, nil, nil, false
+		for Index : number = 1, BreakpointCount do
+			if abs(Breakpoints[Index] - Value) <= 1e-8 then
+				return
+			end
 		end
-	else
-		local NearTime : number = (-ExpandedHalf.X - LocalOrigin.X) / LocalDelta.X
-		local FarTime : number = (ExpandedHalf.X - LocalOrigin.X) / LocalDelta.X
-		if NearTime > FarTime then
-			NearTime, FarTime = FarTime, NearTime
+
+		BreakpointCount += 1
+		Breakpoints[BreakpointCount] = Value
+	end
+
+	if abs(LocalDelta.X) > 1e-8 then
+		AddBreakpoint((-HalfSize.X - LocalOrigin.X) / LocalDelta.X)
+		AddBreakpoint((HalfSize.X - LocalOrigin.X) / LocalDelta.X)
+	end
+	if abs(LocalDelta.Y) > 1e-8 then
+		AddBreakpoint((-HalfSize.Y - LocalOrigin.Y) / LocalDelta.Y)
+		AddBreakpoint((HalfSize.Y - LocalOrigin.Y) / LocalDelta.Y)
+	end
+	if abs(LocalDelta.Z) > 1e-8 then
+		AddBreakpoint((-HalfSize.Z - LocalOrigin.Z) / LocalDelta.Z)
+		AddBreakpoint((HalfSize.Z - LocalOrigin.Z) / LocalDelta.Z)
+	end
+
+	table_sort(Breakpoints, function(A : number, B : number) : boolean
+		return A < B
+	end)
+
+	local Time : number? = nil
+	for Index : number = 1, BreakpointCount - 1 do
+		local IntervalStart : number = Breakpoints[Index]
+		local IntervalEnd : number = Breakpoints[Index + 1]
+		if IntervalEnd - IntervalStart <= 1e-8 then
+			continue
 		end
-		if NearTime > TEnter then
-			TEnter = NearTime
-			HitAxis = 1
-			HitSign = if LocalDelta.X > 0 then 1 else -1
+
+		local StartDistanceSquared : number =
+			SphereCastBoxDistanceSquaredAtTime(LocalOrigin, LocalDelta, HalfSize, IntervalStart)
+		if StartDistanceSquared <= RadiusSquared + 1e-8 then
+			Time = IntervalStart
+			break
 		end
-		if FarTime < TExit then
-			TExit = FarTime
+
+		local MidTime : number = (IntervalStart + IntervalEnd) * 0.5
+		local MidPoint : Vector3 = LocalOrigin + LocalDelta * MidTime
+
+		local AX : number = 0
+		local BX : number = 0
+		if MidPoint.X < -HalfSize.X then
+			AX = LocalDelta.X
+			BX = LocalOrigin.X + HalfSize.X
+		elseif MidPoint.X > HalfSize.X then
+			AX = LocalDelta.X
+			BX = LocalOrigin.X - HalfSize.X
 		end
-		if TEnter > TExit then
+
+		local AY : number = 0
+		local BY : number = 0
+		if MidPoint.Y < -HalfSize.Y then
+			AY = LocalDelta.Y
+			BY = LocalOrigin.Y + HalfSize.Y
+		elseif MidPoint.Y > HalfSize.Y then
+			AY = LocalDelta.Y
+			BY = LocalOrigin.Y - HalfSize.Y
+		end
+
+		local AZ : number = 0
+		local BZ : number = 0
+		if MidPoint.Z < -HalfSize.Z then
+			AZ = LocalDelta.Z
+			BZ = LocalOrigin.Z + HalfSize.Z
+		elseif MidPoint.Z > HalfSize.Z then
+			AZ = LocalDelta.Z
+			BZ = LocalOrigin.Z - HalfSize.Z
+		end
+
+		local QA : number = AX * AX + AY * AY + AZ * AZ
+		local QB : number = 2 * (AX * BX + AY * BY + AZ * BZ)
+		local QC : number = BX * BX + BY * BY + BZ * BZ - RadiusSquared
+
+		if abs(QA) <= 1e-10 then
+			if abs(QB) <= 1e-10 then
+				if QC <= 0 then
+					Time = IntervalStart
+					break
+				end
+			else
+				local Root : number = -QC / QB
+				if Root >= IntervalStart - 1e-8 and Root <= IntervalEnd + 1e-8 then
+					Time = clamp(Root, IntervalStart, IntervalEnd)
+					break
+				end
+			end
+		else
+			local Discriminant : number = QB * QB - 4 * QA * QC
+			if Discriminant >= 0 then
+				local RootDiscriminant : number = sqrt(max(Discriminant, 0))
+				local InvDenominator : number = 0.5 / QA
+				local RootA : number = (-QB - RootDiscriminant) * InvDenominator
+				local RootB : number = (-QB + RootDiscriminant) * InvDenominator
+				if RootA > RootB then
+					RootA, RootB = RootB, RootA
+				end
+
+				if RootA >= IntervalStart - 1e-8 and RootA <= IntervalEnd + 1e-8 then
+					Time = clamp(RootA, IntervalStart, IntervalEnd)
+					break
+				end
+			end
+		end
+	end
+
+	if Time == nil then
+		local EndDistanceSquared : number = SphereCastBoxDistanceSquaredAtTime(LocalOrigin, LocalDelta, HalfSize, 1)
+		if EndDistanceSquared <= RadiusSquared + 1e-8 then
+			Time = 1
+		else
 			return false, nil, nil, nil, nil, false
 		end
 	end
 
-	if abs(LocalDelta.Y) < 1e-8 then
-		if LocalOrigin.Y < -ExpandedHalf.Y or LocalOrigin.Y > ExpandedHalf.Y then
-			return false, nil, nil, nil, nil, false
-		end
-	else
-		local NearTime : number = (-ExpandedHalf.Y - LocalOrigin.Y) / LocalDelta.Y
-		local FarTime : number = (ExpandedHalf.Y - LocalOrigin.Y) / LocalDelta.Y
-		if NearTime > FarTime then
-			NearTime, FarTime = FarTime, NearTime
-		end
-		if NearTime > TEnter then
-			TEnter = NearTime
-			HitAxis = 2
-			HitSign = if LocalDelta.Y > 0 then 1 else -1
-		end
-		if FarTime < TExit then
-			TExit = FarTime
-		end
-		if TEnter > TExit then
-			return false, nil, nil, nil, nil, false
-		end
-	end
-
-	if abs(LocalDelta.Z) < 1e-8 then
-		if LocalOrigin.Z < -ExpandedHalf.Z or LocalOrigin.Z > ExpandedHalf.Z then
-			return false, nil, nil, nil, nil, false
-		end
-	else
-		local NearTime : number = (-ExpandedHalf.Z - LocalOrigin.Z) / LocalDelta.Z
-		local FarTime : number = (ExpandedHalf.Z - LocalOrigin.Z) / LocalDelta.Z
-		if NearTime > FarTime then
-			NearTime, FarTime = FarTime, NearTime
-		end
-		if NearTime > TEnter then
-			TEnter = NearTime
-			HitAxis = 3
-			HitSign = if LocalDelta.Z > 0 then 1 else -1
-		end
-		if FarTime < TExit then
-			TExit = FarTime
-		end
-		if TEnter > TExit then
-			return false, nil, nil, nil, nil, false
-		end
-	end
-
-	if TExit < 0 or TEnter > 1 then
-		return false, nil, nil, nil, nil, false
-	end
-
-	local Time : number = clamp(TEnter, 0, 1)
 	local CenterAtHit : Vector3 = MovingSphere.Position + Delta * Time
 	local ContactB : Vector3 = ClosestPointOnBox(CenterAtHit, TargetBox)
 	local NormalVector : Vector3 = ContactB - CenterAtHit
 	local NormalLength : number = NormalVector.Magnitude
-	local Normal : Vector3
-	local ContactA : Vector3
+	local Normal : Vector3? = nil
+	local ContactA : Vector3? = nil
 
 	if NormalLength > 1e-8 then
 		Normal = NormalVector / NormalLength
 		ContactA = CenterAtHit + Normal * MovingSphere.Radius
 	else
-		Normal = GetShapeCastBoxFaceNormal(TargetBox, HitAxis, HitSign)
 		local LocalHitPoint : Vector3 = LocalOrigin + LocalDelta * Time
-		local ContactLocal : Vector3 = Vector3_new(
-			clamp(LocalHitPoint.X, -HalfSize.X, HalfSize.X),
-			clamp(LocalHitPoint.Y, -HalfSize.Y, HalfSize.Y),
-			clamp(LocalHitPoint.Z, -HalfSize.Z, HalfSize.Z)
-		)
+		local DXMin : number = abs(LocalHitPoint.X + HalfSize.X)
+		local DXMax : number = abs(LocalHitPoint.X - HalfSize.X)
+		local DYMin : number = abs(LocalHitPoint.Y + HalfSize.Y)
+		local DYMax : number = abs(LocalHitPoint.Y - HalfSize.Y)
+		local DZMin : number = abs(LocalHitPoint.Z + HalfSize.Z)
+		local DZMax : number = abs(LocalHitPoint.Z - HalfSize.Z)
 
-		if HitAxis == 1 then
-			ContactLocal = Vector3_new(if HitSign > 0 then -HalfSize.X else HalfSize.X, ContactLocal.Y, ContactLocal.Z)
-		elseif HitAxis == 2 then
-			ContactLocal = Vector3_new(ContactLocal.X, if HitSign > 0 then -HalfSize.Y else HalfSize.Y, ContactLocal.Z)
-		else
-			ContactLocal = Vector3_new(ContactLocal.X, ContactLocal.Y, if HitSign > 0 then -HalfSize.Z else HalfSize.Z)
+		local BestDistance : number = DXMin
+		local BestAxis : number = 1
+		local BestSign : number = 1
+
+		if DXMax < BestDistance then
+			BestDistance = DXMax
+			BestAxis = 1
+			BestSign = -1
+		end
+		if DYMin < BestDistance then
+			BestDistance = DYMin
+			BestAxis = 2
+			BestSign = 1
+		end
+		if DYMax < BestDistance then
+			BestDistance = DYMax
+			BestAxis = 2
+			BestSign = -1
+		end
+		if DZMin < BestDistance then
+			BestDistance = DZMin
+			BestAxis = 3
+			BestSign = 1
+		end
+		if DZMax < BestDistance then
+			BestAxis = 3
+			BestSign = -1
 		end
 
-		ContactB = PointToWorldSpace(TargetBox.CoordinateFrame, ContactLocal)
+		Normal = GetShapeCastBoxFaceNormal(TargetBox, BestAxis, BestSign)
 		ContactA = CenterAtHit + Normal * MovingSphere.Radius
 	end
 

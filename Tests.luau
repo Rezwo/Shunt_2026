@@ -843,6 +843,26 @@ local function SphereCastFastPathRegression()
 			and (((FastHit :: any).Normal :: Vector3) - ((GenericHit :: any).Normal :: Vector3)).Magnitude < 2e-2,
 		"sphere cast fast path normal should match the generic shape cast"
 	)
+
+	local CornerMissHierarchy = Collision.BuildBoundingVolumeHierarchyFromBoxes({
+		Collision.Box.New(CFrame.new(5, 2.2, 2.2), Vector3.new(1.5, 1.5, 1.5))
+	})
+	local CornerMissFast = Collision.SphereCastAgainstBoundingVolumeHierarchyBoxes(
+		CornerMissHierarchy,
+		MovingSphere,
+		Vector3.new(10, 0, 0)
+	)
+	local CornerMissGeneric = Collision.ShapeCastAgainstBoundingVolumeHierarchy(
+		CornerMissHierarchy,
+		MovingSphere,
+		Vector3.new(10, 0, 0),
+		function(TargetBox : Collision.Box)
+			return Collision.Shape.Box(TargetBox.CoordinateFrame, TargetBox.Size)
+		end
+	)
+
+	Assert(CornerMissFast == nil, "sphere cast fast path should reject corner false positives")
+	Assert(CornerMissGeneric == nil, "sphere cast generic path should reject corner false positives")
 end
 
 local function ShapeCastClosestHitRegression()
