@@ -93,11 +93,7 @@ type Edge = {
 	Finish : number,
 }
 
-type WarmStartRow = { [any] : vector }
-
 local ConvexSolver = {}
-
-local PairWarmStarts : { [any] : WarmStartRow } = setmetatable({}, { __mode = "k" }) :: any
 
 local function ToNativeVector(Value : Vector3) : vector
 	return vector_create(Value.X, Value.Y, Value.Z)
@@ -141,35 +137,6 @@ local function GetPrimitiveCenter(Kind : PrimitiveKind, P : Primitive) : vector
 		local B : vector = C.PointBVec or ToNativeVector(C.PointB)
 		return (A + B) * 0.5
 	end
-end
-
-local function GetWarmStartDirection(A : Primitive, B : Primitive) : vector?
-	local Row : WarmStartRow? = PairWarmStarts[A]
-	if Row == nil then
-		return nil
-	end
-
-	return Row[B]
-end
-
-local function SetWarmStartDirection(A : Primitive, B : Primitive, Direction : vector)
-	if IsNearZero(Direction) then
-		return
-	end
-
-	local Row : WarmStartRow? = PairWarmStarts[A]
-	if Row == nil then
-		Row = setmetatable({}, { __mode = "k" }) :: any
-		PairWarmStarts[A] = Row
-	end
-	Row[B] = Direction
-
-	local ReverseRow : WarmStartRow? = PairWarmStarts[B]
-	if ReverseRow == nil then
-		ReverseRow = setmetatable({}, { __mode = "k" }) :: any
-		PairWarmStarts[B] = ReverseRow
-	end
-	ReverseRow[A] = -Direction
 end
 
 local function GetPointAVector(PrimitiveData : CapsulePrimitive | CylinderPrimitive) : vector
@@ -680,16 +647,9 @@ local function IntersectsInternal(
 ) : (boolean, { SupportPoint })
 	local InitialDirection : vector = vector_create(1, 0, 0)
 	if Mode == SUPPORT_MODE_PRIMITIVES and KindA ~= nil and KindB ~= nil then
-		local PrimitiveA : Primitive = A :: Primitive
-		local PrimitiveB : Primitive = B :: Primitive
-		local WarmStartDirection : vector? = GetWarmStartDirection(PrimitiveA, PrimitiveB)
-		if WarmStartDirection ~= nil and not IsNearZero(WarmStartDirection) then
-			InitialDirection = WarmStartDirection
-		else
-			InitialDirection = GetPrimitiveCenter(KindB, PrimitiveB) - GetPrimitiveCenter(KindA, PrimitiveA)
-			if IsNearZero(InitialDirection) then
-				InitialDirection = vector_create(1, 0, 0)
-			end
+		InitialDirection = GetPrimitiveCenter(KindB, B :: Primitive) - GetPrimitiveCenter(KindA, A :: Primitive)
+		if IsNearZero(InitialDirection) then
+			InitialDirection = vector_create(1, 0, 0)
 		end
 	end
 	local SupportPool : { SupportPoint } = table_create(8) :: { SupportPoint }
@@ -726,9 +686,6 @@ local function IntersectsInternal(
 		)
 		if vector_dot(NewPoint.Point, SearchDirection) < -EPSILON then
 			ReleaseSupportPoint(SupportPool, NewPoint)
-			if Mode == SUPPORT_MODE_PRIMITIVES then
-				SetWarmStartDirection(A :: Primitive, B :: Primitive, SearchDirection)
-			end
 			return false, Simplex
 		end
 
@@ -737,22 +694,12 @@ local function IntersectsInternal(
 		local ContainsOrigin : boolean
 		ContainsOrigin, Direction = DoSimplex(Simplex, Direction, SupportPool)
 		if ContainsOrigin then
-			if Mode == SUPPORT_MODE_PRIMITIVES then
-				SetWarmStartDirection(A :: Primitive, B :: Primitive, SearchDirection)
-			end
 			return true, Simplex
 		end
 
 		if IsNearZero(Direction) then
-			if Mode == SUPPORT_MODE_PRIMITIVES then
-				SetWarmStartDirection(A :: Primitive, B :: Primitive, SearchDirection)
-			end
 			return true, Simplex
 		end
-	end
-
-	if Mode == SUPPORT_MODE_PRIMITIVES then
-		SetWarmStartDirection(A :: Primitive, B :: Primitive, Direction)
 	end
 
 	return false, Simplex
@@ -1179,13 +1126,7 @@ function ConvexSolver.ExpandPrimitivePolytope(
 	PrimitiveB : Primitive,
 	Simplex : { SupportPoint }
 ) : ManifoldResult
-	local Result : ManifoldResult = ExpandPolytopeInternal(SUPPORT_MODE_PRIMITIVES, PrimitiveA, PrimitiveB, KindA, KindB, Simplex)
-	local WarmDirection : vector = Result.ContactB - Result.ContactA
-	if IsNearZero(WarmDirection) then
-		WarmDirection = GetPrimitiveCenter(KindB, PrimitiveB) - GetPrimitiveCenter(KindA, PrimitiveA)
-	end
-	SetWarmStartDirection(PrimitiveA, PrimitiveB, WarmDirection)
-	return Result
+	return ExpandPolytopeInternal(SUPPORT_MODE_PRIMITIVES, PrimitiveA, PrimitiveB, KindA, KindB, Simplex)
 end
 
 function ConvexSolver.Distance(SupportA : SupportFunction, SupportB : SupportFunction) : (boolean, number, vector?, vector?, vector?)
@@ -1220,7 +1161,6 @@ function ConvexSolver.DistancePrimitives(
 		local Normal : vector? = nil
 		if WitnessDistance > EPSILON then
 			Normal = (ClosestA - ClosestB) / WitnessDistance
-			SetWarmStartDirection(PrimitiveA, PrimitiveB, ClosestB - ClosestA)
 		end
 		return true, 0, Normal, ClosestA, ClosestB
 	end
@@ -1229,7 +1169,6 @@ function ConvexSolver.DistancePrimitives(
 	local Normal : vector? = nil
 	if Distance > EPSILON then
 		Normal = (ClosestA - ClosestB) / Distance
-		SetWarmStartDirection(PrimitiveA, PrimitiveB, ClosestB - ClosestA)
 	end
 
 	return false, Distance, Normal, ClosestA, ClosestB
