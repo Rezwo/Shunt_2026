@@ -1,16 +1,19 @@
 --!strict
 
 local Collision = require(script.Parent)
+local os_clock = os.clock
 
 type TestResult = {
 	Name : string,
 	Passed : boolean,
 	Error : string?,
+	DurationMs : number,
 }
 
 type TestReport = {
 	Passed : number,
 	Failed : number,
+	DurationMs : number,
 	Results : { TestResult },
 }
 
@@ -27,6 +30,10 @@ local function Assert(Condition : boolean, Message : string)
 	if not Condition then
 		error(Message, 2)
 	end
+end
+
+local function FormatDurationMs(DurationMs : number) : string
+	return string.format("%.3f ms", DurationMs)
 end
 
 local function AssertOrthonormalFrame(CoordinateFrame : CFrame, Label : string)
@@ -455,11 +462,11 @@ local function BoundingVolumeHierarchyRaycastAgreement()
 
 	local Hierarchy = Collision.BuildBoundingVolumeHierarchyFromBoxes(Boxes)
 	local Rays = {
-		{ Origin = Vector3.new(-20, 0, 0), Direction = Vector3.new(40, 0, 0), Expected = Boxes[1] },
-		{ Origin = Vector3.new(-20, 1, 0), Direction = Vector3.new(40, 0, 0), Expected = Boxes[1] },
-		{ Origin = Vector3.new(-20, 3.01, 0), Direction = Vector3.new(40, -1e-9, 0), Expected = nil },
-		{ Origin = Vector3.new(-20, 2.5, 0), Direction = Vector3.new(40, 1e-9, 0), Expected = Boxes[2] },
-		{ Origin = Vector3.new(0, 10, 0), Direction = Vector3.new(0, -20, 0), Expected = Boxes[2] },
+		{ Origin = Vector3.new(-20, 0, 0), Direction = Vector3.new(1, 0, 0), Expected = Boxes[1] },
+		{ Origin = Vector3.new(-20, 1, 0), Direction = Vector3.new(1, 0, 0), Expected = Boxes[1] },
+		{ Origin = Vector3.new(-20, 3.01, 0), Direction = Vector3.new(1, -1e-9, 0), Expected = nil },
+		{ Origin = Vector3.new(-20, 2.5, 0), Direction = Vector3.new(1, 1e-9, 0), Expected = Boxes[2] },
+		{ Origin = Vector3.new(3, 10, 0), Direction = Vector3.new(0, -1, 0), Expected = Boxes[2] },
 	}
 
 	for Index : number = 1, #Rays do
@@ -811,7 +818,7 @@ local function ShapeCastClosestHitRegression()
 	)
 	Assert(Hit ~= nil, "closest-hit regression expects a hit")
 	Assert((Hit :: any).Data == NearWall, "shape cast should choose the earliest candidate hit, not an arbitrary one")
-	Assert(math.abs((Hit :: any).Time - 0.25) < 2e-2, "closest-hit regression should return the near wall impact time")
+	Assert(math.abs((Hit :: any).Time - (1 / 6)) < 2e-2, "closest-hit regression should return the near wall impact time")
 end
 
 local function ChooseEarlierShapeCastHit(A : any?, B : any?) : any?
@@ -968,10 +975,13 @@ function Tests.RunAll() : TestReport
 	local Results : { TestResult } = {}
 	local Passed : number = 0
 	local Failed : number = 0
+	local TotalStart : number = os_clock()
 
 	for Index : number = 1, #TestCases do
 		local TestCase = TestCases[Index]
+		local StartTime : number = os_clock()
 		local Success : boolean, ErrorValue = pcall(TestCase.Run)
+		local DurationMs : number = (os_clock() - StartTime) * 1000
 		if Success then
 			Passed += 1
 		else
@@ -982,14 +992,45 @@ function Tests.RunAll() : TestReport
 			Name = TestCase.Name,
 			Passed = Success,
 			Error = if Success then nil else tostring(ErrorValue),
+			DurationMs = DurationMs,
 		}
 	end
 
 	return {
 		Passed = Passed,
 		Failed = Failed,
+		DurationMs = (os_clock() - TotalStart) * 1000,
 		Results = Results,
 	}
+end
+
+function Tests.PrintReport(Report : TestReport) : TestReport
+	print("========================================")
+	print("  SHUNT TESTS")
+	print("========================================")
+
+	for Index : number = 1, #Report.Results do
+		local Result : TestResult = Report.Results[Index]
+		local Label : string = if Result.Passed then "PASS" else "FAIL"
+		print(string.format("  %s  %s  (%s)", Label, Result.Name, FormatDurationMs(Result.DurationMs)))
+		if not Result.Passed and Result.Error ~= nil then
+			print(string.format("        %s", Result.Error))
+		end
+	end
+
+	print("========================================")
+	print(string.format(
+		"  SUMMARY  Passed %d  Failed %d  Total %s",
+		Report.Passed,
+		Report.Failed,
+		FormatDurationMs(Report.DurationMs)
+	))
+	print("========================================")
+	return Report
+end
+
+function Tests.RunAndPrint() : TestReport
+	return Tests.PrintReport(Tests.RunAll())
 end
 
 function Tests.RunOrError() : TestReport

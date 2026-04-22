@@ -354,6 +354,18 @@ local function IsBetterShapeCastHit<DataType>(
 	return Candidate.Distance < Best.Distance
 end
 
+local function GetShapeCastDistanceNormal(
+	Normal : vector?,
+	ShapeA : ShapeModule.Shape,
+	ShapeB : ShapeModule.Shape
+) : Vector3?
+	if Normal == nil then
+		return nil
+	end
+
+	return ToVector3(OrientNormalFromAToB(-Normal, ShapeA.Position, ShapeB.Position))
+end
+
 local function ConservativeAdvanceShapeCast(
 	MovingShape : ShapeModule.Shape,
 	Delta : Vector3,
@@ -385,18 +397,20 @@ local function ConservativeAdvanceShapeCast(
 				return true, Time, ResultData.Normal, ResultData.ContactA, ResultData.ContactB, false
 			end
 
+			local DistanceNormal : Vector3? = GetShapeCastDistanceNormal(NormalVector, MutableShape, TargetShape)
 			return true,
 				Time,
-				if NormalVector == nil then nil else ToVector3(NormalVector),
+				DistanceNormal,
 				if ClosestA == nil then nil else ToVector3(ClosestA),
 				if ClosestB == nil then nil else ToVector3(ClosestB),
 				false
 		end
 
 		if Separation <= SHAPE_CAST_DISTANCE_EPSILON then
+			local DistanceNormal : Vector3? = GetShapeCastDistanceNormal(NormalVector, MutableShape, TargetShape)
 			return true,
 				Time,
-				if NormalVector == nil then nil else ToVector3(NormalVector),
+				DistanceNormal,
 				if ClosestA == nil then nil else ToVector3(ClosestA),
 				if ClosestB == nil then nil else ToVector3(ClosestB),
 				false
@@ -406,14 +420,20 @@ local function ConservativeAdvanceShapeCast(
 			return false, nil, nil, nil, nil, false
 		end
 
-		local MotionProjection : number = vector_dot(NormalVector, DeltaVector)
+		local MotionProjection : number = -vector_dot(NormalVector, DeltaVector)
 		if MotionProjection <= SHAPE_CAST_PROJECTION_EPSILON then
 			return false, nil, nil, nil, nil, false
 		end
 
 		local AdvanceTime : number = Separation / MotionProjection
 		if AdvanceTime <= SHAPE_CAST_ADVANCE_EPSILON then
-			return false, nil, nil, nil, nil, false
+			local DistanceNormal : Vector3? = GetShapeCastDistanceNormal(NormalVector, MutableShape, TargetShape)
+			return true,
+				Time,
+				DistanceNormal,
+				if ClosestA == nil then nil else ToVector3(ClosestA),
+				if ClosestB == nil then nil else ToVector3(ClosestB),
+				false
 		end
 
 		local NextTime : number = Time + AdvanceTime

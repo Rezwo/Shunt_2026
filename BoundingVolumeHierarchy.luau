@@ -803,7 +803,7 @@ function BoundingVolumeHierarchy.Raycast<DataType>(
 						CurrentMaximumDistance
 					)
 
-				if PrimitiveHit and PrimitiveTEnter < CurrentMaximumDistance then
+				if PrimitiveHit and PrimitiveTEnter <= CurrentMaximumDistance then
 					CurrentMaximumDistance = PrimitiveTEnter
 					HitData = CurrentPrimitive.Data
 					HitDistance = PrimitiveTEnter
