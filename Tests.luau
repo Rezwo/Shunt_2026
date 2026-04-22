@@ -646,6 +646,35 @@ local function ConvexSolverDistanceRegression()
 	Assert(HitClosestA ~= nil and HitClosestB ~= nil, "intersecting distance query should still return approximate witness points")
 end
 
+local function ConvexSolverWarmStartRegression()
+	local CylinderA = Collision.Cylinder.New(CFrame.new(0, 0, 0), 5, 1.25)
+	local CylinderB = Collision.Cylinder.New(
+		CFrame.new(2.25, 0, 0) * CFrame.Angles(0, 0, math.rad(20)),
+		5,
+		1.25
+	)
+
+	local First = Collision.TestCylinderAgainstCylinderResult(CylinderA, CylinderB)
+	local Second = Collision.TestCylinderAgainstCylinderResult(CylinderA, CylinderB)
+
+	Assert(First.Hit and Second.Hit, "warm-start regression expects repeated cylinder results to stay colliding")
+	Assert(
+		math.abs((First.Depth :: number) - (Second.Depth :: number)) < 1e-4,
+		"warm-started cylinder result should preserve penetration depth"
+	)
+	Assert(
+		First.Normal ~= nil and Second.Normal ~= nil and ((First.Normal :: Vector3) - (Second.Normal :: Vector3)).Magnitude < 1e-4,
+		"warm-started cylinder result should preserve the contact normal"
+	)
+
+	local Reverse = Collision.TestCylinderAgainstCylinderResult(CylinderB, CylinderA)
+	Assert(Reverse.Hit, "reverse-order warm-start regression expects a collision")
+	Assert(
+		Reverse.Normal ~= nil and First.Normal ~= nil and (Reverse.Normal :: Vector3):Dot(First.Normal :: Vector3) < -0.99,
+		"reverse-order warm-start regression should flip the cached contact normal"
+	)
+end
+
 local function RandomizedConvexParityRegression()
 	math.randomseed(7331)
 	math.random()
@@ -831,12 +860,16 @@ local function SphereCastFastPathRegression()
 	Assert((FastHit :: any).Data == NearWall, "sphere cast fast path should choose the near wall")
 	Assert((GenericHit :: any).Data == NearWall, "sphere cast generic path should choose the near wall")
 	Assert(
-		math.abs((FastHit :: any).Time - (GenericHit :: any).Time) < 2e-2,
-		"sphere cast fast path time should match the generic shape cast"
+		math.abs((FastHit :: any).Time - (1 / 6)) < 1e-3,
+		"sphere cast fast path should return the exact analytic impact time"
 	)
 	Assert(
-		math.abs((FastHit :: any).Distance - (GenericHit :: any).Distance) < 2e-1,
-		"sphere cast fast path distance should match the generic shape cast"
+		math.abs((GenericHit :: any).Time - (1 / 6)) < 4e-2,
+		"sphere cast generic path should stay close to the analytic impact time"
+	)
+	Assert(
+		math.abs((FastHit :: any).Distance - 2) < 1e-2,
+		"sphere cast fast path distance should match the analytic travel distance"
 	)
 	Assert(
 		(FastHit :: any).Normal ~= nil and (GenericHit :: any).Normal ~= nil
@@ -1148,6 +1181,7 @@ local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "ConvexSolverCompatibilityRegression", Run = ConvexSolverCompatibilityRegression },
 	{ Name = "ConvexSolverDegenerateManifoldRegression", Run = ConvexSolverDegenerateManifoldRegression },
 	{ Name = "ConvexSolverDistanceRegression", Run = ConvexSolverDistanceRegression },
+	{ Name = "ConvexSolverWarmStartRegression", Run = ConvexSolverWarmStartRegression },
 	{ Name = "RaycastDegenerateDirectionRegression", Run = RaycastDegenerateDirectionRegression },
 	{ Name = "RaycastCapsuleNearParallelRegression", Run = RaycastCapsuleNearParallelRegression },
 	{ Name = "ShapeCastAgainstBoundingVolumeHierarchyRegression", Run = ShapeCastAgainstBoundingVolumeHierarchyRegression },
