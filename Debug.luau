@@ -92,7 +92,7 @@ local DEFAULT_COLORS : DebugColors = {
 	Normal = Color3.fromRGB(0, 255, 0),
 }
 
-local DEFAULT_SHAPE_THICKNESS : number = 2
+local DEFAULT_SHAPE_THICKNESS : number = 1
 local DEFAULT_STRUCTURE_THICKNESS : number = 1
 local DEFAULT_OVERLAY_THICKNESS : number = 3
 local DEFAULT_POINT_RADIUS : number = 0.15
@@ -195,7 +195,8 @@ local function CreateWireframeAdornment(
 	Wireframe.Transparency = Transparency
 	Wireframe.AlwaysOnTop = AlwaysOnTop
 	Wireframe.ZIndex = ZIndex
-	Wireframe.Thickness = Thickness
+	-- Roblox currently misplaces wireframe geometry when thickness is above 1.
+	Wireframe.Thickness = 1
 	Wireframe.Adornee = Adornee
 	Wireframe.Parent = Adornee
 	return Wireframe
