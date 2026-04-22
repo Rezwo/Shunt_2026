@@ -811,20 +811,6 @@ local function IntersectsInternal(
 	return false, Simplex
 end
 
-local function DistanceResultFromSimplex(Hit : boolean, Simplex : { SupportPoint }) : (boolean, number, vector?, vector?, vector?)
-	local ClosestA : vector, ClosestB : vector, WitnessDistance : number = ClosestWitnessPointsFromSimplexToOrigin(Simplex)
-	local Normal : vector? = nil
-	if WitnessDistance > EPSILON then
-		Normal = (ClosestA - ClosestB) / WitnessDistance
-	end
-
-	if Hit then
-		return true, 0, Normal, ClosestA, ClosestB
-	end
-
-	return false, WitnessDistance, Normal, ClosestA, ClosestB
-end
-
 local function FallbackManifoldFromSimplex(Simplex : { SupportPoint }) : ManifoldResult
 	local Count : number = #Simplex
 	if Count == 0 then
@@ -1052,6 +1038,20 @@ local function ClosestWitnessPointsFromSimplexToOrigin(Simplex : { SupportPoint 
 	end
 
 	return BestA, BestB, BestDist
+end
+
+local function DistanceResultFromSimplex(Hit : boolean, Simplex : { SupportPoint }) : (boolean, number, vector?, vector?, vector?)
+	local ClosestA : vector, ClosestB : vector, WitnessDistance : number = ClosestWitnessPointsFromSimplexToOrigin(Simplex)
+	local Normal : vector? = nil
+	if WitnessDistance > EPSILON then
+		Normal = (ClosestA - ClosestB) / WitnessDistance
+	end
+
+	if Hit then
+		return true, 0, Normal, ClosestA, ClosestB
+	end
+
+	return false, WitnessDistance, Normal, ClosestA, ClosestB
 end
 
 local function ExpandPolytopeInternal(
