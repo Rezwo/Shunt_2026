@@ -95,6 +95,7 @@ type Edge = {
 
 type EpaScratch = {
 	SupportPool : { SupportPoint },
+	ExpansionSupportPool : { SupportPoint },
 	Polytope : { SupportPoint },
 	Faces : { Face },
 	FacePool : { Face },
@@ -102,9 +103,15 @@ type EpaScratch = {
 	HorizonEdges : { Edge },
 }
 
+type GjkScratch = {
+	SupportPool : { SupportPoint },
+	Simplex : { SupportPoint },
+}
+
 local ConvexSolver = {}
 
 local EpaScratchPool : { EpaScratch } = table_create(4) :: { EpaScratch }
+local GjkScratchPool : { GjkScratch } = table_create(8) :: { GjkScratch }
 
 local function ToNativeVector(Value : Vector3) : vector
 	return vector_create(Value.X, Value.Y, Value.Z)
@@ -584,11 +591,19 @@ end
 local function CreateEpaScratch() : EpaScratch
 	return {
 		SupportPool = table_create(8) :: { SupportPoint },
+		ExpansionSupportPool = table_create(4) :: { SupportPoint },
 		Polytope = table_create(POLYTOPE_MAX_ITERATIONS + 4) :: { SupportPoint },
 		Faces = table_create(32) :: { Face },
 		FacePool = table_create(32) :: { Face },
 		EdgePool = table_create(32) :: { Edge },
 		HorizonEdges = table_create(16) :: { Edge },
+	}
+end
+
+local function CreateGjkScratch() : GjkScratch
+	return {
+		SupportPool = table_create(8) :: { SupportPoint },
+		Simplex = table_create(4) :: { SupportPoint },
 	}
 end
 
@@ -601,6 +616,17 @@ local function AcquireEpaScratch() : EpaScratch
 	end
 
 	return CreateEpaScratch()
+end
+
+local function AcquireGjkScratch() : GjkScratch
+	local PoolCount : number = #GjkScratchPool
+	local Scratch : GjkScratch? = GjkScratchPool[PoolCount]
+	if Scratch then
+		GjkScratchPool[PoolCount] = nil :: any
+		return Scratch
+	end
+
+	return CreateGjkScratch()
 end
 
 local function ReleaseEpaScratch(Scratch : EpaScratch, InitialPolytopeCount : number)
@@ -626,6 +652,17 @@ local function ReleaseEpaScratch(Scratch : EpaScratch, InitialPolytopeCount : nu
 	end
 
 	EpaScratchPool[#EpaScratchPool + 1] = Scratch
+end
+
+local function ReleaseGjkScratch(Scratch : GjkScratch)
+	local Simplex : { SupportPoint } = Scratch.Simplex
+	local SupportPool : { SupportPoint } = Scratch.SupportPool
+	for Index : number = #Simplex, 1, -1 do
+		ReleaseSupportPoint(SupportPool, Simplex[Index])
+		Simplex[Index] = nil :: any
+	end
+
+	GjkScratchPool[#GjkScratchPool + 1] = Scratch
 end
 
 local function ComputeBarycentricCoordinates(
@@ -701,7 +738,8 @@ local function IntersectsInternal(
 	A : SupportFunction | Primitive,
 	B : SupportFunction | Primitive,
 	KindA : PrimitiveKind?,
-	KindB : PrimitiveKind?
+	KindB : PrimitiveKind?,
+	Scratch : GjkScratch?
 ) : (boolean, { SupportPoint })
 	local InitialDirection : vector = vector_create(1, 0, 0)
 	if Mode == SUPPORT_MODE_PRIMITIVES and KindA ~= nil and KindB ~= nil then
@@ -710,7 +748,17 @@ local function IntersectsInternal(
 			InitialDirection = vector_create(1, 0, 0)
 		end
 	end
-	local SupportPool : { SupportPoint } = table_create(8) :: { SupportPoint }
+
+	local SupportPool : { SupportPoint }
+	local Simplex : { SupportPoint }
+	if Scratch then
+		SupportPool = Scratch.SupportPool
+		Simplex = Scratch.Simplex
+	else
+		SupportPool = table_create(8) :: { SupportPoint }
+		Simplex = table_create(4) :: { SupportPoint }
+	end
+
 	local FirstSupport : SupportPoint = SupportDispatch(
 		Mode,
 		A,
@@ -720,7 +768,7 @@ local function IntersectsInternal(
 		KindB,
 		AcquireSupportPoint(SupportPool)
 	)
-	local Simplex : { SupportPoint } = { FirstSupport }
+	Simplex[1] = FirstSupport
 
 	local Direction : vector = -FirstSupport.Point
 	if IsNearZero(Direction) then
@@ -761,6 +809,20 @@ local function IntersectsInternal(
 	end
 
 	return false, Simplex
+end
+
+local function DistanceResultFromSimplex(Hit : boolean, Simplex : { SupportPoint }) : (boolean, number, vector?, vector?, vector?)
+	local ClosestA : vector, ClosestB : vector, WitnessDistance : number = ClosestWitnessPointsFromSimplexToOrigin(Simplex)
+	local Normal : vector? = nil
+	if WitnessDistance > EPSILON then
+		Normal = (ClosestA - ClosestB) / WitnessDistance
+	end
+
+	if Hit then
+		return true, 0, Normal, ClosestA, ClosestB
+	end
+
+	return false, WitnessDistance, Normal, ClosestA, ClosestB
 end
 
 local function FallbackManifoldFromSimplex(Simplex : { SupportPoint }) : ManifoldResult
@@ -1001,7 +1063,7 @@ local function ExpandPolytopeInternal(
 	Simplex : { SupportPoint },
 	Scratch : EpaScratch
 ) : (ManifoldResult, number)
-	local ExpansionSupportPool : { SupportPoint } = table_create(4) :: { SupportPoint }
+	local ExpansionSupportPool : { SupportPoint } = Scratch.ExpansionSupportPool
 
 	if #Simplex < 4 and not ExpandSimplexToTetrahedron(Mode, A, B, KindA, KindB, Simplex, ExpansionSupportPool) then
 		return FallbackManifoldFromSimplex(Simplex), 0
@@ -1158,7 +1220,7 @@ local function ExpandPolytopeInternal(
 end
 
 function ConvexSolver.Intersects(SupportA : SupportFunction, SupportB : SupportFunction) : (boolean, { SupportPoint })
-	return IntersectsInternal(SUPPORT_MODE_FUNCTIONS, SupportA, SupportB, nil, nil)
+	return IntersectsInternal(SUPPORT_MODE_FUNCTIONS, SupportA, SupportB, nil, nil, nil)
 end
 
 function ConvexSolver.IntersectsPrimitives(
@@ -1167,7 +1229,7 @@ function ConvexSolver.IntersectsPrimitives(
 	KindB : PrimitiveKind,
 	PrimitiveB : Primitive
 ) : (boolean, { SupportPoint })
-	return IntersectsInternal(SUPPORT_MODE_PRIMITIVES, PrimitiveA, PrimitiveB, KindA, KindB)
+	return IntersectsInternal(SUPPORT_MODE_PRIMITIVES, PrimitiveA, PrimitiveB, KindA, KindB, nil)
 end
 
 function ConvexSolver.ExpandPolytope(
@@ -1197,23 +1259,13 @@ function ConvexSolver.ExpandPrimitivePolytope(
 end
 
 function ConvexSolver.Distance(SupportA : SupportFunction, SupportB : SupportFunction) : (boolean, number, vector?, vector?, vector?)
-	local Hit : boolean, Simplex : { SupportPoint } = ConvexSolver.Intersects(SupportA, SupportB)
-	if Hit then
-		local ClosestA : vector, ClosestB : vector, WitnessDistance : number = ClosestWitnessPointsFromSimplexToOrigin(Simplex)
-		local Normal : vector? = nil
-		if WitnessDistance > EPSILON then
-			Normal = (ClosestA - ClosestB) / WitnessDistance
-		end
-		return true, 0, Normal, ClosestA, ClosestB
-	end
-
-	local ClosestA : vector, ClosestB : vector, Distance : number = ClosestWitnessPointsFromSimplexToOrigin(Simplex)
-	local Normal : vector? = nil
-	if Distance > EPSILON then
-		Normal = (ClosestA - ClosestB) / Distance
-	end
-
-	return false, Distance, Normal, ClosestA, ClosestB
+	local Scratch : GjkScratch = AcquireGjkScratch()
+	local Hit : boolean, Simplex : { SupportPoint } =
+		IntersectsInternal(SUPPORT_MODE_FUNCTIONS, SupportA, SupportB, nil, nil, Scratch)
+	local Result : boolean, Distance : number, Normal : vector?, ClosestA : vector?, ClosestB : vector? =
+		DistanceResultFromSimplex(Hit, Simplex)
+	ReleaseGjkScratch(Scratch)
+	return Result, Distance, Normal, ClosestA, ClosestB
 end
 
 function ConvexSolver.DistancePrimitives(
@@ -1222,23 +1274,13 @@ function ConvexSolver.DistancePrimitives(
 	KindB : PrimitiveKind,
 	PrimitiveB : Primitive
 ) : (boolean, number, vector?, vector?, vector?)
-	local Hit : boolean, Simplex : { SupportPoint } = ConvexSolver.IntersectsPrimitives(KindA, PrimitiveA, KindB, PrimitiveB)
-	if Hit then
-		local ClosestA : vector, ClosestB : vector, WitnessDistance : number = ClosestWitnessPointsFromSimplexToOrigin(Simplex)
-		local Normal : vector? = nil
-		if WitnessDistance > EPSILON then
-			Normal = (ClosestA - ClosestB) / WitnessDistance
-		end
-		return true, 0, Normal, ClosestA, ClosestB
-	end
-
-	local ClosestA : vector, ClosestB : vector, Distance : number = ClosestWitnessPointsFromSimplexToOrigin(Simplex)
-	local Normal : vector? = nil
-	if Distance > EPSILON then
-		Normal = (ClosestA - ClosestB) / Distance
-	end
-
-	return false, Distance, Normal, ClosestA, ClosestB
+	local Scratch : GjkScratch = AcquireGjkScratch()
+	local Hit : boolean, Simplex : { SupportPoint } =
+		IntersectsInternal(SUPPORT_MODE_PRIMITIVES, PrimitiveA, PrimitiveB, KindA, KindB, Scratch)
+	local Result : boolean, Distance : number, Normal : vector?, ClosestA : vector?, ClosestB : vector? =
+		DistanceResultFromSimplex(Hit, Simplex)
+	ReleaseGjkScratch(Scratch)
+	return Result, Distance, Normal, ClosestA, ClosestB
 end
 
 function ConvexSolver.SupportSphere(Center : vector, Radius : number) : SupportFunction
@@ -1301,7 +1343,9 @@ function ConvexSolver.SupportCylinder(
 end
 
 function ConvexSolver.Test(SupportA : SupportFunction, SupportB : SupportFunction) : boolean
-	local Hit : boolean = ConvexSolver.Intersects(SupportA, SupportB)
+	local Scratch : GjkScratch = AcquireGjkScratch()
+	local Hit : boolean = IntersectsInternal(SUPPORT_MODE_FUNCTIONS, SupportA, SupportB, nil, nil, Scratch)
+	ReleaseGjkScratch(Scratch)
 	return Hit
 end
 
@@ -1311,7 +1355,9 @@ function ConvexSolver.TestPrimitives(
 	KindB : PrimitiveKind,
 	PrimitiveB : Primitive
 ) : boolean
-	local Hit : boolean = ConvexSolver.IntersectsPrimitives(KindA, PrimitiveA, KindB, PrimitiveB)
+	local Scratch : GjkScratch = AcquireGjkScratch()
+	local Hit : boolean = IntersectsInternal(SUPPORT_MODE_PRIMITIVES, PrimitiveA, PrimitiveB, KindA, KindB, Scratch)
+	ReleaseGjkScratch(Scratch)
 	return Hit
 end
 
@@ -1319,12 +1365,20 @@ function ConvexSolver.TestWithManifold(
 	SupportA : SupportFunction,
 	SupportB : SupportFunction
 ) : (boolean, ManifoldResult?)
-	local Hit : boolean, Simplex : { SupportPoint } = ConvexSolver.Intersects(SupportA, SupportB)
+	local GjkScratch : GjkScratch = AcquireGjkScratch()
+	local Hit : boolean, Simplex : { SupportPoint } =
+		IntersectsInternal(SUPPORT_MODE_FUNCTIONS, SupportA, SupportB, nil, nil, GjkScratch)
 	if not Hit then
+		ReleaseGjkScratch(GjkScratch)
 		return false, nil
 	end
 
-	return true, ConvexSolver.ExpandPolytope(SupportA, SupportB, Simplex)
+	local EpaScratch : EpaScratch = AcquireEpaScratch()
+	local Result : ManifoldResult, InitialPolytopeCount : number =
+		ExpandPolytopeInternal(SUPPORT_MODE_FUNCTIONS, SupportA, SupportB, nil, nil, Simplex, EpaScratch)
+	ReleaseEpaScratch(EpaScratch, InitialPolytopeCount)
+	ReleaseGjkScratch(GjkScratch)
+	return true, Result
 end
 
 function ConvexSolver.TestPrimitivesWithManifold(
@@ -1333,12 +1387,20 @@ function ConvexSolver.TestPrimitivesWithManifold(
 	KindB : PrimitiveKind,
 	PrimitiveB : Primitive
 ) : (boolean, ManifoldResult?)
-	local Hit : boolean, Simplex : { SupportPoint } = ConvexSolver.IntersectsPrimitives(KindA, PrimitiveA, KindB, PrimitiveB)
+	local GjkScratch : GjkScratch = AcquireGjkScratch()
+	local Hit : boolean, Simplex : { SupportPoint } =
+		IntersectsInternal(SUPPORT_MODE_PRIMITIVES, PrimitiveA, PrimitiveB, KindA, KindB, GjkScratch)
 	if not Hit then
+		ReleaseGjkScratch(GjkScratch)
 		return false, nil
 	end
 
-	return true, ConvexSolver.ExpandPrimitivePolytope(KindA, PrimitiveA, KindB, PrimitiveB, Simplex)
+	local EpaScratch : EpaScratch = AcquireEpaScratch()
+	local Result : ManifoldResult, InitialPolytopeCount : number =
+		ExpandPolytopeInternal(SUPPORT_MODE_PRIMITIVES, PrimitiveA, PrimitiveB, KindA, KindB, Simplex, EpaScratch)
+	ReleaseEpaScratch(EpaScratch, InitialPolytopeCount)
+	ReleaseGjkScratch(GjkScratch)
+	return true, Result
 end
 
 -- Compatibility aliases for callers that still reference the old algorithm names directly.
