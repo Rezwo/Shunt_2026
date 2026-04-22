@@ -289,6 +289,17 @@ local function GetSweptShapeAABB(TargetShape : ShapeModule.Shape, Delta : Vector
 	return vector_min(Minimum, ShiftedMinimum), vector_max(Maximum, ShiftedMaximum)
 end
 
+local function TestAxisAlignedBoundingBoxOverlap(
+	MinimumA : vector,
+	MaximumA : vector,
+	MinimumB : vector,
+	MaximumB : vector
+) : boolean
+	return MinimumA.x <= MaximumB.x and MaximumA.x >= MinimumB.x
+		and MinimumA.y <= MaximumB.y and MaximumA.y >= MinimumB.y
+		and MinimumA.z <= MaximumB.z and MaximumA.z >= MinimumB.z
+end
+
 local function CloneShape(TargetShape : ShapeModule.Shape) : ShapeModule.Shape
 	if TargetShape.Kind == "Box" then
 		local TargetBox : Box = TargetShape :: Box
@@ -701,6 +712,78 @@ local function SweepSphereAgainstBox(
 	return true, Time, Normal, ContactA, ContactB, false
 end
 
+local function RaycastInflatedAxisAlignedBoundingBox(
+	Minimum : vector,
+	Maximum : vector,
+	Radius : number,
+	Origin : vector,
+	Delta : vector,
+	MaximumTime : number
+) : (boolean, number)
+	local TEnter : number = 0
+	local TExit : number = MaximumTime
+
+	local MinX : number = Minimum.x - Radius
+	local MinY : number = Minimum.y - Radius
+	local MinZ : number = Minimum.z - Radius
+	local MaxX : number = Maximum.x + Radius
+	local MaxY : number = Maximum.y + Radius
+	local MaxZ : number = Maximum.z + Radius
+
+	if abs(Delta.x) < 1e-8 then
+		if Origin.x < MinX or Origin.x > MaxX then
+			return false, 0
+		end
+	else
+		local TX1 : number = (MinX - Origin.x) / Delta.x
+		local TX2 : number = (MaxX - Origin.x) / Delta.x
+		if TX1 > TX2 then
+			TX1, TX2 = TX2, TX1
+		end
+		TEnter = max(TEnter, TX1)
+		TExit = min(TExit, TX2)
+		if TEnter > TExit then
+			return false, 0
+		end
+	end
+
+	if abs(Delta.y) < 1e-8 then
+		if Origin.y < MinY or Origin.y > MaxY then
+			return false, 0
+		end
+	else
+		local TY1 : number = (MinY - Origin.y) / Delta.y
+		local TY2 : number = (MaxY - Origin.y) / Delta.y
+		if TY1 > TY2 then
+			TY1, TY2 = TY2, TY1
+		end
+		TEnter = max(TEnter, TY1)
+		TExit = min(TExit, TY2)
+		if TEnter > TExit then
+			return false, 0
+		end
+	end
+
+	if abs(Delta.z) < 1e-8 then
+		if Origin.z < MinZ or Origin.z > MaxZ then
+			return false, 0
+		end
+	else
+		local TZ1 : number = (MinZ - Origin.z) / Delta.z
+		local TZ2 : number = (MaxZ - Origin.z) / Delta.z
+		if TZ1 > TZ2 then
+			TZ1, TZ2 = TZ2, TZ1
+		end
+		TEnter = max(TEnter, TZ1)
+		TExit = min(TExit, TZ2)
+		if TEnter > TExit then
+			return false, 0
+		end
+	end
+
+	return TExit >= 0 and TEnter <= MaximumTime, TEnter
+end
+
 local function SphereCastAgainstBoundingVolumeHierarchyBoxesInternal(
 	Hierarchy : BoundingVolumeHierarchy<Box>,
 	MovingSphere : Sphere,
@@ -708,38 +791,452 @@ local function SphereCastAgainstBoundingVolumeHierarchyBoxesInternal(
 	IgnoreBox : Box?
 ) : ShapeCastHit<Box>?
 	local DeltaMagnitude : number = Delta.Magnitude
-	local SweepMinimum : vector, SweepMaximum : vector =
-		GetSweptShapeAABB((MovingSphere :: any) :: ShapeModule.Shape, Delta)
-	local Candidates : { Box } = BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox(
-		Hierarchy,
-		SweepMinimum,
-		SweepMaximum
-	)
+	if Hierarchy.NodeCount == 0 then
+		return nil
+	end
 
+	if DeltaMagnitude <= 1e-12 then
+		local Candidates : { Box } = Collision.QueryBoundingVolumeHierarchyWithSphere(
+			Hierarchy,
+			MovingSphere.Position,
+			MovingSphere.Radius
+		)
+		local BestOverlapHit : ShapeCastHit<Box>? = nil
+
+		for Index : number = 1, #Candidates do
+			local CandidateBox : Box = Candidates[Index]
+			if IgnoreBox ~= nil and CandidateBox == IgnoreBox then
+				continue
+			end
+
+			local Hit : boolean, Time : number?, Normal : Vector3?, ContactA : Vector3?, ContactB : Vector3?, StartedOverlapping : boolean =
+				SweepSphereAgainstBox(MovingSphere, Delta, CandidateBox)
+
+			if Hit and Time ~= nil then
+				local CandidateHit : ShapeCastHit<Box> = BuildShapeCastHit(
+					CandidateBox,
+					Time,
+					DeltaMagnitude,
+					Normal,
+					ContactA,
+					ContactB,
+					StartedOverlapping
+				)
+
+				if IsBetterShapeCastHit(CandidateHit, BestOverlapHit) then
+					BestOverlapHit = CandidateHit
+				end
+			end
+		end
+
+		return BestOverlapHit
+	end
+
+	local Nodes = (Hierarchy :: any).Nodes
+	local Primitives = (Hierarchy :: any).Primitives
+	local OriginVector : vector = MovingSphere.PositionVec
+	local DeltaVector : vector = ToNativeVector(Delta)
+	local Radius : number = MovingSphere.Radius
 	local BestHit : ShapeCastHit<Box>? = nil
+	local BestTime : number = 1
 
-	for Index : number = 1, #Candidates do
-		local CandidateBox : Box = Candidates[Index]
-		if IgnoreBox ~= nil and CandidateBox == IgnoreBox then
+	local TraversalStack : { number } = table_create(Hierarchy.NodeCount) :: { number }
+	local StackPointer : number = 1
+	TraversalStack[1] = 1
+
+	while StackPointer > 0 do
+		local NodeIndex : number = TraversalStack[StackPointer]
+		StackPointer -= 1
+
+		local CurrentNode = Nodes[NodeIndex]
+		local NodeHit : boolean, _ = RaycastInflatedAxisAlignedBoundingBox(
+			CurrentNode.BoundingBoxMinimum,
+			CurrentNode.BoundingBoxMaximum,
+			Radius,
+			OriginVector,
+			DeltaVector,
+			BestTime
+		)
+
+		if not NodeHit then
 			continue
 		end
 
-		local Hit : boolean, Time : number?, Normal : Vector3?, ContactA : Vector3?, ContactB : Vector3?, StartedOverlapping : boolean =
-			SweepSphereAgainstBox(MovingSphere, Delta, CandidateBox)
+		if CurrentNode.PrimitiveCount > 0 then
+			for Index : number = CurrentNode.StartIndex, CurrentNode.StartIndex + CurrentNode.PrimitiveCount - 1 do
+				local CurrentPrimitive = Primitives[Index]
+				local CandidateBox : Box = CurrentPrimitive.Data
+				if IgnoreBox ~= nil and CandidateBox == IgnoreBox then
+					continue
+				end
 
-		if Hit and Time ~= nil then
-			local CandidateHit : ShapeCastHit<Box> = BuildShapeCastHit(
-				CandidateBox,
-				Time,
-				DeltaMagnitude,
-				Normal,
-				ContactA,
-				ContactB,
-				StartedOverlapping
+				local PrimitiveHit : boolean, PrimitiveTEnter : number = RaycastInflatedAxisAlignedBoundingBox(
+					CurrentPrimitive.BoundingBox.Minimum,
+					CurrentPrimitive.BoundingBox.Maximum,
+					Radius,
+					OriginVector,
+					DeltaVector,
+					BestTime
+				)
+
+				if PrimitiveHit and PrimitiveTEnter <= BestTime + SHAPE_CAST_TIME_EPSILON then
+					local Hit : boolean, Time : number?, Normal : Vector3?, ContactA : Vector3?, ContactB : Vector3?, StartedOverlapping : boolean =
+						SweepSphereAgainstBox(MovingSphere, Delta, CandidateBox)
+
+					if Hit and Time ~= nil then
+						local CandidateHit : ShapeCastHit<Box> = BuildShapeCastHit(
+							CandidateBox,
+							Time,
+							DeltaMagnitude,
+							Normal,
+							ContactA,
+							ContactB,
+							StartedOverlapping
+						)
+
+						if IsBetterShapeCastHit(CandidateHit, BestHit) then
+							BestHit = CandidateHit
+							BestTime = CandidateHit.Time
+						end
+					end
+				end
+			end
+		else
+			local LeftChildIndex : number = NodeIndex + 1
+			local RightChildIndex : number = NodeIndex + CurrentNode.RightChildOffset
+			local LeftNode = Nodes[LeftChildIndex]
+			local RightNode = Nodes[RightChildIndex]
+
+			local LeftHit : boolean, LeftTEnter : number = RaycastInflatedAxisAlignedBoundingBox(
+				LeftNode.BoundingBoxMinimum,
+				LeftNode.BoundingBoxMaximum,
+				Radius,
+				OriginVector,
+				DeltaVector,
+				BestTime
+			)
+			local RightHit : boolean, RightTEnter : number = RaycastInflatedAxisAlignedBoundingBox(
+				RightNode.BoundingBoxMinimum,
+				RightNode.BoundingBoxMaximum,
+				Radius,
+				OriginVector,
+				DeltaVector,
+				BestTime
 			)
 
-			if IsBetterShapeCastHit(CandidateHit, BestHit) then
-				BestHit = CandidateHit
+			if LeftHit and RightHit and LeftTEnter < RightTEnter then
+				StackPointer += 1
+				TraversalStack[StackPointer] = RightChildIndex
+				StackPointer += 1
+				TraversalStack[StackPointer] = LeftChildIndex
+			elseif LeftHit and RightHit then
+				StackPointer += 1
+				TraversalStack[StackPointer] = LeftChildIndex
+				StackPointer += 1
+				TraversalStack[StackPointer] = RightChildIndex
+			elseif LeftHit then
+				StackPointer += 1
+				TraversalStack[StackPointer] = LeftChildIndex
+			elseif RightHit then
+				StackPointer += 1
+				TraversalStack[StackPointer] = RightChildIndex
+			end
+		end
+	end
+
+	return BestHit
+end
+
+local function ConservativeAdvanceCapsuleAgainstBox(
+	MutableCapsule : Capsule,
+	StartCoordinateFrame : CFrame,
+	Delta : Vector3,
+	DeltaVector : vector,
+	DeltaMagnitude : number,
+	TargetBox : Box
+) : ShapeCastHit<Box>?
+	MutableCapsule:UpdateCoordinateFrame(StartCoordinateFrame)
+
+	local InitialResult : CollisionResult = Collision.TestCapsuleAgainstBoxResult(MutableCapsule, TargetBox)
+	if InitialResult.Hit then
+		return BuildShapeCastHit(
+			TargetBox,
+			0,
+			DeltaMagnitude,
+			InitialResult.Normal,
+			InitialResult.ContactA,
+			InitialResult.ContactB,
+			true
+		)
+	end
+
+	if DeltaMagnitude <= 1e-12 then
+		return nil
+	end
+
+	local Time : number = 0
+
+	for _ = 1, SHAPE_CAST_MAX_ITERATIONS do
+		local Hit : boolean, Separation : number, NormalVector : vector?, ClosestA : vector?, ClosestB : vector? =
+			ConvexSolver.DistancePrimitives("Capsule", MutableCapsule, "Box", TargetBox)
+
+		if Hit then
+			local ResultData : CollisionResult = Collision.TestCapsuleAgainstBoxResult(MutableCapsule, TargetBox)
+			if ResultData.Hit then
+				return BuildShapeCastHit(
+					TargetBox,
+					Time,
+					DeltaMagnitude,
+					ResultData.Normal,
+					ResultData.ContactA,
+					ResultData.ContactB,
+					false
+				)
+			end
+
+			return BuildShapeCastHit(
+				TargetBox,
+				Time,
+				DeltaMagnitude,
+				if NormalVector == nil then nil else ToVector3(OrientNormalFromAToB(-NormalVector, MutableCapsule.Position, TargetBox.Position)),
+				if ClosestA == nil then nil else ToVector3(ClosestA),
+				if ClosestB == nil then nil else ToVector3(ClosestB),
+				false
+			)
+		end
+
+		if Separation <= SHAPE_CAST_DISTANCE_EPSILON then
+			return BuildShapeCastHit(
+				TargetBox,
+				Time,
+				DeltaMagnitude,
+				if NormalVector == nil then nil else ToVector3(OrientNormalFromAToB(-NormalVector, MutableCapsule.Position, TargetBox.Position)),
+				if ClosestA == nil then nil else ToVector3(ClosestA),
+				if ClosestB == nil then nil else ToVector3(ClosestB),
+				false
+			)
+		end
+
+		if NormalVector == nil then
+			return nil
+		end
+
+		local MotionProjection : number = -vector_dot(NormalVector, DeltaVector)
+		if MotionProjection <= SHAPE_CAST_PROJECTION_EPSILON then
+			return nil
+		end
+
+		local AdvanceTime : number = Separation / MotionProjection
+		if AdvanceTime <= SHAPE_CAST_ADVANCE_EPSILON then
+			return BuildShapeCastHit(
+				TargetBox,
+				Time,
+				DeltaMagnitude,
+				ToVector3(OrientNormalFromAToB(-NormalVector, MutableCapsule.Position, TargetBox.Position)),
+				if ClosestA == nil then nil else ToVector3(ClosestA),
+				if ClosestB == nil then nil else ToVector3(ClosestB),
+				false
+			)
+		end
+
+		local NextTime : number = Time + AdvanceTime
+		if NextTime > 1 + SHAPE_CAST_TIME_EPSILON then
+			return nil
+		end
+
+		Time = clamp(NextTime, 0, 1)
+		MutableCapsule:UpdateCoordinateFrame(StartCoordinateFrame + Delta * Time)
+	end
+
+	return nil
+end
+
+local function CapsuleCastAgainstBoundingVolumeHierarchyBoxesInternal(
+	Hierarchy : BoundingVolumeHierarchy<Box>,
+	MovingCapsule : Capsule,
+	Delta : Vector3,
+	IgnoreBox : Box?
+) : ShapeCastHit<Box>?
+	local DeltaMagnitude : number = Delta.Magnitude
+	if Hierarchy.NodeCount == 0 then
+		return nil
+	end
+
+	local SweepMinimum : vector, SweepMaximum : vector =
+		GetSweptShapeAABB((MovingCapsule :: any) :: ShapeModule.Shape, Delta)
+	local StartCoordinateFrame : CFrame = MovingCapsule.CoordinateFrame
+	local MutableCapsule : Capsule = Capsule.New(StartCoordinateFrame, MovingCapsule.Height, MovingCapsule.Radius)
+
+	if DeltaMagnitude <= 1e-12 then
+		local Candidates : { Box } = BoundingVolumeHierarchy.QueryAxisAlignedBoundingBox(
+			Hierarchy,
+			SweepMinimum,
+			SweepMaximum
+		)
+		local BestOverlapHit : ShapeCastHit<Box>? = nil
+		local DeltaVector : vector = ToNativeVector(Delta)
+
+		for Index : number = 1, #Candidates do
+			local CandidateBox : Box = Candidates[Index]
+			if IgnoreBox ~= nil and CandidateBox == IgnoreBox then
+				continue
+			end
+
+			local CandidateHit : ShapeCastHit<Box>? = ConservativeAdvanceCapsuleAgainstBox(
+				MutableCapsule,
+				StartCoordinateFrame,
+				Delta,
+				DeltaVector,
+				DeltaMagnitude,
+				CandidateBox
+			)
+
+			if CandidateHit ~= nil and IsBetterShapeCastHit(CandidateHit, BestOverlapHit) then
+				BestOverlapHit = CandidateHit
+			end
+		end
+
+		return BestOverlapHit
+	end
+
+	local Nodes = (Hierarchy :: any).Nodes
+	local Primitives = (Hierarchy :: any).Primitives
+	local OriginVector : vector = MovingCapsule.PositionVec
+	local DeltaVector : vector = ToNativeVector(Delta)
+	local BroadPhaseRadius : number = MovingCapsule.BoundingRadius
+	local BestHit : ShapeCastHit<Box>? = nil
+	local BestTime : number = 1
+
+	local TraversalStack : { number } = table_create(Hierarchy.NodeCount) :: { number }
+	local StackPointer : number = 1
+	TraversalStack[1] = 1
+
+	while StackPointer > 0 do
+		local NodeIndex : number = TraversalStack[StackPointer]
+		StackPointer -= 1
+
+		local CurrentNode = Nodes[NodeIndex]
+		if not TestAxisAlignedBoundingBoxOverlap(
+			SweepMinimum,
+			SweepMaximum,
+			CurrentNode.BoundingBoxMinimum,
+			CurrentNode.BoundingBoxMaximum
+		) then
+			continue
+		end
+
+		local NodeHit : boolean, _ = RaycastInflatedAxisAlignedBoundingBox(
+			CurrentNode.BoundingBoxMinimum,
+			CurrentNode.BoundingBoxMaximum,
+			BroadPhaseRadius,
+			OriginVector,
+			DeltaVector,
+			BestTime
+		)
+		if not NodeHit then
+			continue
+		end
+
+		if CurrentNode.PrimitiveCount > 0 then
+			for Index : number = CurrentNode.StartIndex, CurrentNode.StartIndex + CurrentNode.PrimitiveCount - 1 do
+				local CurrentPrimitive = Primitives[Index]
+				local CandidateBox : Box = CurrentPrimitive.Data
+				if IgnoreBox ~= nil and CandidateBox == IgnoreBox then
+					continue
+				end
+
+				if not TestAxisAlignedBoundingBoxOverlap(
+					SweepMinimum,
+					SweepMaximum,
+					CurrentPrimitive.BoundingBox.Minimum,
+					CurrentPrimitive.BoundingBox.Maximum
+				) then
+					continue
+				end
+
+				local PrimitiveHit : boolean, PrimitiveTEnter : number = RaycastInflatedAxisAlignedBoundingBox(
+					CurrentPrimitive.BoundingBox.Minimum,
+					CurrentPrimitive.BoundingBox.Maximum,
+					BroadPhaseRadius,
+					OriginVector,
+					DeltaVector,
+					BestTime
+				)
+
+				if PrimitiveHit and PrimitiveTEnter <= BestTime + SHAPE_CAST_TIME_EPSILON then
+					local CandidateHit : ShapeCastHit<Box>? = ConservativeAdvanceCapsuleAgainstBox(
+						MutableCapsule,
+						StartCoordinateFrame,
+						Delta,
+						DeltaVector,
+						DeltaMagnitude,
+						CandidateBox
+					)
+
+					if CandidateHit ~= nil and IsBetterShapeCastHit(CandidateHit, BestHit) then
+						BestHit = CandidateHit
+						BestTime = CandidateHit.Time
+					end
+				end
+			end
+		else
+			local LeftChildIndex : number = NodeIndex + 1
+			local RightChildIndex : number = NodeIndex + CurrentNode.RightChildOffset
+			local LeftNode = Nodes[LeftChildIndex]
+			local RightNode = Nodes[RightChildIndex]
+
+			local LeftHit : boolean = false
+			local LeftTEnter : number = 0
+			if TestAxisAlignedBoundingBoxOverlap(
+				SweepMinimum,
+				SweepMaximum,
+				LeftNode.BoundingBoxMinimum,
+				LeftNode.BoundingBoxMaximum
+			) then
+				LeftHit, LeftTEnter = RaycastInflatedAxisAlignedBoundingBox(
+					LeftNode.BoundingBoxMinimum,
+					LeftNode.BoundingBoxMaximum,
+					BroadPhaseRadius,
+					OriginVector,
+					DeltaVector,
+					BestTime
+				)
+			end
+
+			local RightHit : boolean = false
+			local RightTEnter : number = 0
+			if TestAxisAlignedBoundingBoxOverlap(
+				SweepMinimum,
+				SweepMaximum,
+				RightNode.BoundingBoxMinimum,
+				RightNode.BoundingBoxMaximum
+			) then
+				RightHit, RightTEnter = RaycastInflatedAxisAlignedBoundingBox(
+					RightNode.BoundingBoxMinimum,
+					RightNode.BoundingBoxMaximum,
+					BroadPhaseRadius,
+					OriginVector,
+					DeltaVector,
+					BestTime
+				)
+			end
+
+			if LeftHit and RightHit and LeftTEnter < RightTEnter then
+				StackPointer += 1
+				TraversalStack[StackPointer] = RightChildIndex
+				StackPointer += 1
+				TraversalStack[StackPointer] = LeftChildIndex
+			elseif LeftHit and RightHit then
+				StackPointer += 1
+				TraversalStack[StackPointer] = LeftChildIndex
+				StackPointer += 1
+				TraversalStack[StackPointer] = RightChildIndex
+			elseif LeftHit then
+				StackPointer += 1
+				TraversalStack[StackPointer] = LeftChildIndex
+			elseif RightHit then
+				StackPointer += 1
+				TraversalStack[StackPointer] = RightChildIndex
 			end
 		end
 	end
@@ -1876,6 +2373,13 @@ function Collision.ShapeCastAgainstBoundingVolumeHierarchyBoxes(
 			Delta,
 			IgnoreBox
 		)
+	elseif MovingShape.Kind == "Capsule" then
+		return CapsuleCastAgainstBoundingVolumeHierarchyBoxesInternal(
+			Hierarchy,
+			MovingShape :: Capsule,
+			Delta,
+			IgnoreBox
+		)
 	end
 
 	return Collision.ShapeCastAgainstBoundingVolumeHierarchy(
@@ -1909,9 +2413,9 @@ function Collision.CapsuleCastAgainstBoundingVolumeHierarchyBoxes(
 	Delta : Vector3,
 	IgnoreBox : Box?
 ) : ShapeCastHit<Box>?
-	return Collision.ShapeCastAgainstBoundingVolumeHierarchyBoxes(
+	return CapsuleCastAgainstBoundingVolumeHierarchyBoxesInternal(
 		Hierarchy,
-		(MovingCapsule :: any) :: ShapeModule.Shape,
+		MovingCapsule,
 		Delta,
 		IgnoreBox
 	)
