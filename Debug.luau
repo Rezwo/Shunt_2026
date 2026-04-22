@@ -7,11 +7,26 @@ local Cylinder = require(script.Parent.Cylinder)
 local BoundingVolumeHierarchy = require(script.Parent.BoundingVolumeHierarchy)
 local SpatialHashGrid = require(script.Parent.SpatialHashGrid)
 
-local table_insert : <T>(t: {T}, v: T) -> () = table.insert
-local table_remove : <T>(t: {T}, pos: number) -> T = table.remove :: any
-local table_clear : <T>(t: {T}) -> () = table.clear
+local table_insert : <T>(t: { T }, v: T) -> () = table.insert
+local table_remove : <T>(t: { T }, pos: number?) -> T = table.remove :: any
+local table_clear : <T>(t: { T }) -> () = table.clear
+local table_create : (number, any?) -> { any } = table.create :: any
 
 local Vector3_new : (number, number, number) -> Vector3 = Vector3.new
+local Vector3_xAxis : Vector3 = Vector3.xAxis
+local Vector3_yAxis : Vector3 = Vector3.yAxis
+local Vector3_zAxis : Vector3 = Vector3.zAxis
+
+local math_abs : (number) -> number = math.abs
+local math_cos : (number) -> number = math.cos
+local math_floor : (number) -> number = math.floor
+local math_max : (...number) -> number = math.max
+local math_min : (...number) -> number = math.min
+local math_pi : number = math.pi
+local math_sin : (number) -> number = math.sin
+
+type CirclePlane = "X" | "Y" | "Z"
+type ProfilePlane = "X" | "Z"
 
 export type DebugColors = {
 	Box : Color3?,
@@ -45,19 +60,21 @@ type DebugImplementation = {
 	SetDefaultLifetime : (Lifetime : number) -> (),
 	SetParent : (Parent : Instance) -> (),
 
-	DrawBox : (TargetBox : Box.Box, Color : Color3?, Lifetime : number?) -> BoxHandleAdornment?,
-	DrawBoxFromCFrame : (CF : CFrame, Size : Vector3, Color : Color3?, Lifetime : number?) -> BoxHandleAdornment?,
+	DrawBox : (TargetBox : Box.Box, Color : Color3?, Lifetime : number?) -> HandleAdornment?,
+	DrawBoxFromCFrame : (CF : CFrame, Size : Vector3, Color : Color3?, Lifetime : number?) -> HandleAdornment?,
 	DrawCapsule : (TargetCapsule : Capsule.Capsule, Color : Color3?, Lifetime : number?) -> Folder?,
 	DrawCapsuleFromPoints : (PointA : Vector3, PointB : Vector3, Radius : number, Color : Color3?, Lifetime : number?) -> Folder?,
-	DrawCylinder : (TargetCylinder : Cylinder.Cylinder, Color : Color3?, Lifetime : number?) -> CylinderHandleAdornment?,
-	DrawCylinderFromCFrame : (CF : CFrame, Height : number, Radius : number, Color : Color3?, Lifetime : number?) -> CylinderHandleAdornment?,
-	DrawSphere : (Center : Vector3, Radius : number, Color : Color3?, Lifetime : number?) -> SphereHandleAdornment?,
-	DrawPoint : (Position : Vector3, Color : Color3?, Lifetime : number?) -> SphereHandleAdornment?,
-	DrawLine : (Start : Vector3, End : Vector3, Color : Color3?, Lifetime : number?) -> LineHandleAdornment?,
-	DrawRay : (Origin : Vector3, Direction : Vector3, Length : number?, Color : Color3?, Lifetime : number?) -> LineHandleAdornment?,
-	DrawAABB : (Min : Vector3, Max : Vector3, Color : Color3?, Lifetime : number?) -> BoxHandleAdornment?,
+	DrawCylinder : (TargetCylinder : Cylinder.Cylinder, Color : Color3?, Lifetime : number?) -> HandleAdornment?,
+	DrawCylinderFromCFrame : (CF : CFrame, Height : number, Radius : number, Color : Color3?, Lifetime : number?) -> HandleAdornment?,
+	DrawSphere : (Center : Vector3, Radius : number, Color : Color3?, Lifetime : number?) -> HandleAdornment?,
+	DrawPoint : (Position : Vector3, Color : Color3?, Lifetime : number?) -> HandleAdornment?,
+	DrawLine : (Start : Vector3, End : Vector3, Color : Color3?, Lifetime : number?) -> HandleAdornment?,
+	DrawRay : (Origin : Vector3, Direction : Vector3, Length : number?, Color : Color3?, Lifetime : number?) -> HandleAdornment?,
+	DrawAABB : (Min : Vector3, Max : Vector3, Color : Color3?, Lifetime : number?) -> HandleAdornment?,
 	DrawCollisionResult : (PointA : Vector3, PointB : Vector3, Normal : Vector3?, Color : Color3?, Lifetime : number?) -> Folder?,
-	DrawWireframeBox : (CF : CFrame, Size : Vector3, Color : Color3?, Lifetime : number?) -> Folder?,
+	DrawWireframeBox : (CF : CFrame, Size : Vector3, Color : Color3?, Lifetime : number?) -> HandleAdornment?,
+	DrawBVH : <DataType>(Hierarchy : BoundingVolumeHierarchy.BoundingVolumeHierarchy<DataType>, MaxDepth : number?, ShowLeafsOnly : boolean?, Lifetime : number?) -> Folder?,
+	DrawSpatialHashGrid : <DataType>(Grid : SpatialHashGrid.SpatialHashGrid<DataType>, Lifetime : number?) -> Folder?,
 
 	Clear : () -> (),
 	ClearAfter : (Lifetime : number) -> (),
@@ -75,11 +92,23 @@ local DEFAULT_COLORS : DebugColors = {
 	Normal = Color3.fromRGB(0, 255, 0),
 }
 
+local DEFAULT_SHAPE_THICKNESS : number = 2
+local DEFAULT_STRUCTURE_THICKNESS : number = 1
+local DEFAULT_OVERLAY_THICKNESS : number = 3
+local DEFAULT_POINT_RADIUS : number = 0.15
+local DEFAULT_CONTACT_RADIUS : number = 0.2
+local DEFAULT_NORMAL_LENGTH : number = 2
+local DEFAULT_NORMAL_HEAD_LENGTH : number = 0.45
+local DEFAULT_NORMAL_HEAD_WIDTH : number = 0.2
+local DEFAULT_CIRCLE_SEGMENTS : number = 20
+local EPSILON : number = 1e-6
+local TWO_PI : number = math_pi * 2
+
 local Debug : DebugImplementation = {} :: DebugImplementation
 
 Debug.Config = {
 	Enabled = false,
-	Transparency = 0.5,
+	Transparency = 0.35,
 	Colors = DEFAULT_COLORS,
 	DefaultLifetime = 0,
 	Parent = nil,
@@ -115,28 +144,344 @@ local function ScheduleDestroy(Adornee : Instance, Lifetime : number)
 	end
 
 	task.delay(Lifetime, function()
-		if Adornee and Adornee.Parent then
+		if Adornee.Parent then
 			Adornee:Destroy()
 		end
 
-		if Adornee then
-			RemoveAdornee(Adornee)
-		end
+		RemoveAdornee(Adornee)
 	end)
 end
 
-local function CreateAdornmentPart() : Part
+local function RegisterAdornee(Adornee : Instance, Lifetime : number?)
+	table_insert(Debug.Adornees, Adornee)
+
+	local Life : number = Lifetime or Debug.Config.DefaultLifetime
+	if Life > 0 then
+		ScheduleDestroy(Adornee, Life)
+	end
+end
+
+local function CreateAdornmentFolder(Name : string) : Folder
+	local Container : Folder = Instance.new("Folder")
+	Container.Name = Name
+	Container.Parent = GetContainer()
+	return Container
+end
+
+local function CreateAdornmentPart(Parent : Instance?, CoordinateFrame : CFrame?) : Part
 	local Part : Part = Instance.new("Part")
 	Part.Anchored = true
 	Part.CanCollide = false
 	Part.CanQuery = false
 	Part.CanTouch = false
+	Part.CastShadow = false
 	Part.Transparency = 1
 	Part.Size = Vector3_new(1, 1, 1)
-	Part.CFrame = CFrame.identity
-	Part.Parent = GetContainer()
+	Part.CFrame = CoordinateFrame or CFrame.identity
+	Part.Parent = Parent or GetContainer()
 	return Part
 end
+
+local function CreateWireframeAdornment(
+	Adornee : Part,
+	Color : Color3,
+	Transparency : number,
+	AlwaysOnTop : boolean,
+	ZIndex : number,
+	Thickness : number
+) : WireframeHandleAdornment
+	local Wireframe : WireframeHandleAdornment = Instance.new("WireframeHandleAdornment")
+	Wireframe.Color3 = Color
+	Wireframe.Transparency = Transparency
+	Wireframe.AlwaysOnTop = AlwaysOnTop
+	Wireframe.ZIndex = ZIndex
+	Wireframe.Thickness = Thickness
+	Wireframe.Adornee = Adornee
+	Wireframe.Parent = Adornee
+	return Wireframe
+end
+
+local function CreateSphereAdornment(
+	Parent : Instance,
+	Position : Vector3,
+	Radius : number,
+	Color : Color3,
+	Transparency : number,
+	AlwaysOnTop : boolean,
+	ZIndex : number
+) : SphereHandleAdornment
+	local Part : Part = CreateAdornmentPart(Parent)
+	Part.Position = Position
+
+	local Adornment : SphereHandleAdornment = Instance.new("SphereHandleAdornment")
+	Adornment.Radius = Radius
+	Adornment.Color3 = Color
+	Adornment.Transparency = Transparency
+	Adornment.AlwaysOnTop = AlwaysOnTop
+	Adornment.ZIndex = ZIndex
+	Adornment.Adornee = Part
+	Adornment.Parent = Part
+	return Adornment
+end
+
+local function CreateLineAdornment(
+	Parent : Instance,
+	Start : Vector3,
+	Finish : Vector3,
+	Color : Color3,
+	Thickness : number,
+	Transparency : number,
+	AlwaysOnTop : boolean,
+	ZIndex : number
+) : LineHandleAdornment?
+	local Direction : Vector3 = Finish - Start
+	local Length : number = Direction.Magnitude
+	if Length <= EPSILON then
+		return nil
+	end
+
+	local Part : Part = CreateAdornmentPart(Parent, CFrame.lookAt(Start, Finish))
+	local Adornment : LineHandleAdornment = Instance.new("LineHandleAdornment")
+	Adornment.Length = Length
+	Adornment.Thickness = Thickness
+	Adornment.Color3 = Color
+	Adornment.Transparency = Transparency
+	Adornment.AlwaysOnTop = AlwaysOnTop
+	Adornment.ZIndex = ZIndex
+	Adornment.Adornee = Part
+	Adornment.CFrame = CFrame.new(0, 0, -Length * 0.5)
+	Adornment.Parent = Part
+	return Adornment
+end
+
+local function BuildCirclePath(Plane : CirclePlane, Radius : number, Offset : number, SegmentCount : number) : { Vector3 }
+	local Points : { Vector3 } = table_create(SegmentCount) :: { Vector3 }
+
+	for Index : number = 0, SegmentCount - 1 do
+		local Angle : number = (Index / SegmentCount) * TWO_PI
+		local Cosine : number = math_cos(Angle) * Radius
+		local Sine : number = math_sin(Angle) * Radius
+
+		if Plane == "X" then
+			Points[Index + 1] = Vector3_new(Offset, Cosine, Sine)
+		elseif Plane == "Y" then
+			Points[Index + 1] = Vector3_new(Cosine, Offset, Sine)
+		else
+			Points[Index + 1] = Vector3_new(Cosine, Sine, Offset)
+		end
+	end
+
+	return Points
+end
+
+local function BuildCylinderProfilePath(Plane : ProfilePlane, HalfHeight : number, Radius : number) : { Vector3 }
+	if Plane == "X" then
+		return {
+			Vector3_new(Radius, HalfHeight, 0),
+			Vector3_new(-Radius, HalfHeight, 0),
+			Vector3_new(-Radius, -HalfHeight, 0),
+			Vector3_new(Radius, -HalfHeight, 0),
+		}
+	end
+
+	return {
+		Vector3_new(0, HalfHeight, Radius),
+		Vector3_new(0, HalfHeight, -Radius),
+		Vector3_new(0, -HalfHeight, -Radius),
+		Vector3_new(0, -HalfHeight, Radius),
+	}
+end
+
+local function BuildCapsuleProfilePath(Plane : ProfilePlane, HalfHeight : number, Radius : number, SegmentCount : number) : { Vector3 }
+	local ArcSegments : number = math_max(6, SegmentCount)
+	local Points : { Vector3 } = {}
+
+	for Index : number = 0, ArcSegments do
+		local Angle : number = (Index / ArcSegments) * math_pi
+		local Side : number = math_cos(Angle) * Radius
+		local Height : number = HalfHeight + math_sin(Angle) * Radius
+
+		if Plane == "X" then
+			table_insert(Points, Vector3_new(Side, Height, 0))
+		else
+			table_insert(Points, Vector3_new(0, Height, Side))
+		end
+	end
+
+	for Index : number = 0, ArcSegments do
+		local Angle : number = math_pi + (Index / ArcSegments) * math_pi
+		local Side : number = math_cos(Angle) * Radius
+		local Height : number = -HalfHeight + math_sin(Angle) * Radius
+
+		if Plane == "X" then
+			table_insert(Points, Vector3_new(Side, Height, 0))
+		else
+			table_insert(Points, Vector3_new(0, Height, Side))
+		end
+	end
+
+	return Points
+end
+
+local function AddBoxEdges(Wireframe : WireframeHandleAdornment, Size : Vector3)
+	local HalfSize : Vector3 = Size * 0.5
+	local Corners : { Vector3 } = {
+		Vector3_new(HalfSize.X, HalfSize.Y, HalfSize.Z),
+		Vector3_new(HalfSize.X, HalfSize.Y, -HalfSize.Z),
+		Vector3_new(HalfSize.X, -HalfSize.Y, HalfSize.Z),
+		Vector3_new(HalfSize.X, -HalfSize.Y, -HalfSize.Z),
+		Vector3_new(-HalfSize.X, HalfSize.Y, HalfSize.Z),
+		Vector3_new(-HalfSize.X, HalfSize.Y, -HalfSize.Z),
+		Vector3_new(-HalfSize.X, -HalfSize.Y, HalfSize.Z),
+		Vector3_new(-HalfSize.X, -HalfSize.Y, -HalfSize.Z),
+	}
+
+	Wireframe:AddLines({
+		Corners[1], Corners[2], Corners[1], Corners[3], Corners[1], Corners[5],
+		Corners[2], Corners[4], Corners[2], Corners[6],
+		Corners[3], Corners[4], Corners[3], Corners[7],
+		Corners[4], Corners[8],
+		Corners[5], Corners[6], Corners[5], Corners[7],
+		Corners[6], Corners[8],
+		Corners[7], Corners[8],
+	})
+end
+
+local function DrawWireBoxInParent(
+	Parent : Instance,
+	CF : CFrame,
+	Size : Vector3,
+	Color : Color3,
+	Transparency : number,
+	AlwaysOnTop : boolean,
+	ZIndex : number,
+	Thickness : number
+) : WireframeHandleAdornment
+	local Part : Part = CreateAdornmentPart(Parent, CF)
+	local Wireframe : WireframeHandleAdornment = CreateWireframeAdornment(Part, Color, Transparency, AlwaysOnTop, ZIndex, Thickness)
+	AddBoxEdges(Wireframe, Size)
+	return Wireframe
+end
+
+local function DrawWireSphereInParent(
+	Parent : Instance,
+	Center : Vector3,
+	Radius : number,
+	Color : Color3,
+	Transparency : number,
+	AlwaysOnTop : boolean,
+	ZIndex : number,
+	Thickness : number
+) : WireframeHandleAdornment
+	local Part : Part = CreateAdornmentPart(Parent, CFrame.new(Center))
+	local Wireframe : WireframeHandleAdornment = CreateWireframeAdornment(Part, Color, Transparency, AlwaysOnTop, ZIndex, Thickness)
+
+	Wireframe:AddPath(BuildCirclePath("X", Radius, 0, DEFAULT_CIRCLE_SEGMENTS), true)
+	Wireframe:AddPath(BuildCirclePath("Y", Radius, 0, DEFAULT_CIRCLE_SEGMENTS), true)
+	Wireframe:AddPath(BuildCirclePath("Z", Radius, 0, DEFAULT_CIRCLE_SEGMENTS), true)
+
+	return Wireframe
+end
+
+local function DrawWireCylinderInParent(
+	Parent : Instance,
+	CF : CFrame,
+	Height : number,
+	Radius : number,
+	Color : Color3,
+	Transparency : number,
+	AlwaysOnTop : boolean,
+	ZIndex : number,
+	Thickness : number
+) : WireframeHandleAdornment
+	local Part : Part = CreateAdornmentPart(Parent, CF)
+	local Wireframe : WireframeHandleAdornment = CreateWireframeAdornment(Part, Color, Transparency, AlwaysOnTop, ZIndex, Thickness)
+	local HalfHeight : number = Height * 0.5
+
+	Wireframe:AddPath(BuildCirclePath("Y", Radius, HalfHeight, DEFAULT_CIRCLE_SEGMENTS), true)
+	Wireframe:AddPath(BuildCirclePath("Y", Radius, -HalfHeight, DEFAULT_CIRCLE_SEGMENTS), true)
+	Wireframe:AddPath(BuildCylinderProfilePath("X", HalfHeight, Radius), true)
+	Wireframe:AddPath(BuildCylinderProfilePath("Z", HalfHeight, Radius), true)
+
+	return Wireframe
+end
+
+local function DrawWireCapsuleInParent(
+	Parent : Instance,
+	CF : CFrame,
+	Height : number,
+	Radius : number,
+	Color : Color3,
+	Transparency : number,
+	AlwaysOnTop : boolean,
+	ZIndex : number,
+	Thickness : number
+) : WireframeHandleAdornment
+	local Part : Part = CreateAdornmentPart(Parent, CF)
+	local Wireframe : WireframeHandleAdornment = CreateWireframeAdornment(Part, Color, Transparency, AlwaysOnTop, ZIndex, Thickness)
+	local HalfHeight : number = Height * 0.5
+
+	if Height <= EPSILON then
+		Wireframe:AddPath(BuildCirclePath("X", Radius, 0, DEFAULT_CIRCLE_SEGMENTS), true)
+		Wireframe:AddPath(BuildCirclePath("Y", Radius, 0, DEFAULT_CIRCLE_SEGMENTS), true)
+		Wireframe:AddPath(BuildCirclePath("Z", Radius, 0, DEFAULT_CIRCLE_SEGMENTS), true)
+		return Wireframe
+	end
+
+	Wireframe:AddPath(BuildCirclePath("Y", Radius, HalfHeight, DEFAULT_CIRCLE_SEGMENTS), true)
+	Wireframe:AddPath(BuildCirclePath("Y", Radius, -HalfHeight, DEFAULT_CIRCLE_SEGMENTS), true)
+	Wireframe:AddPath(BuildCapsuleProfilePath("X", HalfHeight, Radius, DEFAULT_CIRCLE_SEGMENTS), true)
+	Wireframe:AddPath(BuildCapsuleProfilePath("Z", HalfHeight, Radius, DEFAULT_CIRCLE_SEGMENTS), true)
+
+	return Wireframe
+end
+
+local function CreateArrowAdornment(
+	Parent : Instance,
+	Start : Vector3,
+	Finish : Vector3,
+	Color : Color3,
+	Thickness : number,
+	ZIndex : number
+)
+	local Direction : Vector3 = Finish - Start
+	local Length : number = Direction.Magnitude
+	if Length <= EPSILON then
+		return
+	end
+
+	CreateLineAdornment(Parent, Start, Finish, Color, Thickness, 0, true, ZIndex)
+
+	local UnitDirection : Vector3 = Direction.Unit
+	local ReferenceAxis : Vector3 = if math_abs(UnitDirection:Dot(Vector3_yAxis)) > 0.95 then Vector3_xAxis else Vector3_yAxis
+	local SideAxis : Vector3 = UnitDirection:Cross(ReferenceAxis)
+	if SideAxis.Magnitude <= EPSILON then
+		SideAxis = UnitDirection:Cross(Vector3_zAxis)
+	end
+	if SideAxis.Magnitude <= EPSILON then
+		return
+	end
+
+	SideAxis = SideAxis.Unit
+
+	local HeadLength : number = math_min(DEFAULT_NORMAL_HEAD_LENGTH, Length * 0.45)
+	local HeadWidth : number = math_max(DEFAULT_NORMAL_HEAD_WIDTH, HeadLength * 0.5)
+	local HeadBase : Vector3 = Finish - UnitDirection * HeadLength
+
+	CreateLineAdornment(Parent, Finish, HeadBase + SideAxis * HeadWidth, Color, Thickness, 0, true, ZIndex)
+	CreateLineAdornment(Parent, Finish, HeadBase - SideAxis * HeadWidth, Color, Thickness, 0, true, ZIndex)
+end
+
+local DEPTH_COLORS : { Color3 } = {
+	Color3.fromRGB(255, 0, 0),
+	Color3.fromRGB(255, 127, 0),
+	Color3.fromRGB(255, 255, 0),
+	Color3.fromRGB(0, 255, 0),
+	Color3.fromRGB(0, 255, 255),
+	Color3.fromRGB(0, 127, 255),
+	Color3.fromRGB(127, 0, 255),
+	Color3.fromRGB(255, 0, 255),
+}
 
 function Debug.Enable()
 	Debug.Config.Enabled = true
@@ -167,7 +512,7 @@ function Debug.SetParent(Parent : Instance)
 	end
 end
 
-function Debug.DrawBox(TargetBox : Box.Box, Color : Color3?, Lifetime : number?) : BoxHandleAdornment?
+function Debug.DrawBox(TargetBox : Box.Box, Color : Color3?, Lifetime : number?) : HandleAdornment?
 	if not Debug.Config.Enabled then
 		return nil
 	end
@@ -175,31 +520,23 @@ function Debug.DrawBox(TargetBox : Box.Box, Color : Color3?, Lifetime : number?)
 	return Debug.DrawBoxFromCFrame(TargetBox.CoordinateFrame, TargetBox.Size, Color, Lifetime)
 end
 
-function Debug.DrawBoxFromCFrame(CF : CFrame, Size : Vector3, Color : Color3?, Lifetime : number?) : BoxHandleAdornment?
+function Debug.DrawBoxFromCFrame(CF : CFrame, Size : Vector3, Color : Color3?, Lifetime : number?) : HandleAdornment?
 	if not Debug.Config.Enabled then
 		return nil
 	end
 
-	local Part : Part = CreateAdornmentPart()
-	Part.CFrame = CF
-
-	local Adornment : BoxHandleAdornment = Instance.new("BoxHandleAdornment")
-	Adornment.Size = Size
-	Adornment.Color3 = Color or Debug.Config.Colors.Box or DEFAULT_COLORS.Box :: Color3
-	Adornment.Transparency = Debug.Config.Transparency
-	Adornment.AlwaysOnTop = true
-	Adornment.ZIndex = 1
-	Adornment.Adornee = Part
-	Adornment.Parent = Part
-
-	table_insert(Debug.Adornees, Part)
-
-	local Life : number = Lifetime or Debug.Config.DefaultLifetime
-	if Life > 0 then
-		ScheduleDestroy(Part, Life)
-	end
-
-	return Adornment
+	local Wireframe : WireframeHandleAdornment = DrawWireBoxInParent(
+		GetContainer(),
+		CF,
+		Size,
+		Color or Debug.Config.Colors.Box or DEFAULT_COLORS.Box :: Color3,
+		Debug.Config.Transparency,
+		true,
+		1,
+		DEFAULT_SHAPE_THICKNESS
+	)
+	RegisterAdornee(Wireframe.Adornee :: Instance, Lifetime)
+	return Wireframe
 end
 
 function Debug.DrawCapsule(TargetCapsule : Capsule.Capsule, Color : Color3?, Lifetime : number?) : Folder?
@@ -215,87 +552,26 @@ function Debug.DrawCapsuleFromPoints(PointA : Vector3, PointB : Vector3, Radius 
 		return nil
 	end
 
-	local CapsuleColor : Color3 = Color or Debug.Config.Colors.Capsule or DEFAULT_COLORS.Capsule :: Color3
-	local Life : number = Lifetime or Debug.Config.DefaultLifetime
+	local Container : Folder = CreateAdornmentFolder("CapsuleDebug")
+	local TargetCapsule : Capsule.Capsule = Capsule.FromPoints(PointA, PointB, Radius)
 
-	local Container : Folder = Instance.new("Folder")
-	Container.Name = "CapsuleDebug"
-	Container.Parent = GetContainer()
+	DrawWireCapsuleInParent(
+		Container,
+		TargetCapsule.CoordinateFrame,
+		TargetCapsule.Height,
+		Radius,
+		Color or Debug.Config.Colors.Capsule or DEFAULT_COLORS.Capsule :: Color3,
+		Debug.Config.Transparency,
+		true,
+		1,
+		DEFAULT_SHAPE_THICKNESS
+	)
 
-	local PartA : Part = Instance.new("Part")
-	PartA.Anchored = true
-	PartA.CanCollide = false
-	PartA.CanQuery = false
-	PartA.CanTouch = false
-	PartA.Transparency = 1
-	PartA.Size = Vector3_new(1, 1, 1)
-	PartA.Position = PointA
-	PartA.Parent = Container
-
-	local SphereA : SphereHandleAdornment = Instance.new("SphereHandleAdornment")
-	SphereA.Radius = Radius
-	SphereA.Color3 = CapsuleColor
-	SphereA.Transparency = Debug.Config.Transparency
-	SphereA.AlwaysOnTop = true
-	SphereA.ZIndex = 1
-	SphereA.Adornee = PartA
-	SphereA.Parent = PartA
-
-	local PartB : Part = Instance.new("Part")
-	PartB.Anchored = true
-	PartB.CanCollide = false
-	PartB.CanQuery = false
-	PartB.CanTouch = false
-	PartB.Transparency = 1
-	PartB.Size = Vector3_new(1, 1, 1)
-	PartB.Position = PointB
-	PartB.Parent = Container
-
-	local SphereB : SphereHandleAdornment = Instance.new("SphereHandleAdornment")
-	SphereB.Radius = Radius
-	SphereB.Color3 = CapsuleColor
-	SphereB.Transparency = Debug.Config.Transparency
-	SphereB.AlwaysOnTop = true
-	SphereB.ZIndex = 1
-	SphereB.Adornee = PartB
-	SphereB.Parent = PartB
-
-	local Axis : Vector3 = PointB - PointA
-	local Height : number = Axis.Magnitude
-	if Height > 1e-6 then
-		local Center : Vector3 = (PointA + PointB) * 0.5
-
-		local PartC : Part = Instance.new("Part")
-		PartC.Anchored = true
-		PartC.CanCollide = false
-		PartC.CanQuery = false
-		PartC.CanTouch = false
-		PartC.Transparency = 1
-		PartC.Size = Vector3_new(1, 1, 1)
-		PartC.CFrame = CFrame.new(Center, PointB) * CFrame.Angles(-math.pi * 0.5, 0, 0)
-		PartC.Parent = Container
-
-		local CylinderAdornment : CylinderHandleAdornment = Instance.new("CylinderHandleAdornment")
-		CylinderAdornment.Radius = Radius
-		CylinderAdornment.Height = Height
-		CylinderAdornment.Color3 = CapsuleColor
-		CylinderAdornment.Transparency = Debug.Config.Transparency
-		CylinderAdornment.AlwaysOnTop = true
-		CylinderAdornment.ZIndex = 1
-		CylinderAdornment.Adornee = PartC
-		CylinderAdornment.Parent = PartC
-	end
-
-	table_insert(Debug.Adornees, Container)
-
-	if Life > 0 then
-		ScheduleDestroy(Container, Life)
-	end
-
+	RegisterAdornee(Container, Lifetime)
 	return Container
 end
 
-function Debug.DrawCylinder(TargetCylinder : Cylinder.Cylinder, Color : Color3?, Lifetime : number?) : CylinderHandleAdornment?
+function Debug.DrawCylinder(TargetCylinder : Cylinder.Cylinder, Color : Color3?, Lifetime : number?) : HandleAdornment?
 	if not Debug.Config.Enabled then
 		return nil
 	end
@@ -303,121 +579,106 @@ function Debug.DrawCylinder(TargetCylinder : Cylinder.Cylinder, Color : Color3?,
 	return Debug.DrawCylinderFromCFrame(TargetCylinder.CoordinateFrame, TargetCylinder.Height, TargetCylinder.Radius, Color, Lifetime)
 end
 
-function Debug.DrawCylinderFromCFrame(CF : CFrame, Height : number, Radius : number, Color : Color3?, Lifetime : number?) : CylinderHandleAdornment?
+function Debug.DrawCylinderFromCFrame(CF : CFrame, Height : number, Radius : number, Color : Color3?, Lifetime : number?) : HandleAdornment?
 	if not Debug.Config.Enabled then
 		return nil
 	end
 
-	local Part : Part = CreateAdornmentPart()
-	Part.CFrame = CF
-
-	local Adornment : CylinderHandleAdornment = Instance.new("CylinderHandleAdornment")
-	Adornment.Radius = Radius
-	Adornment.Height = Height
-	Adornment.Color3 = Color or Debug.Config.Colors.Cylinder or DEFAULT_COLORS.Cylinder :: Color3
-	Adornment.Transparency = Debug.Config.Transparency
-	Adornment.AlwaysOnTop = true
-	Adornment.ZIndex = 1
-	Adornment.Adornee = Part
-	Adornment.Parent = Part
-
-	table_insert(Debug.Adornees, Part)
-
-	local Life : number = Lifetime or Debug.Config.DefaultLifetime
-	if Life > 0 then
-		ScheduleDestroy(Part, Life)
-	end
-
-	return Adornment
+	local Wireframe : WireframeHandleAdornment = DrawWireCylinderInParent(
+		GetContainer(),
+		CF,
+		Height,
+		Radius,
+		Color or Debug.Config.Colors.Cylinder or DEFAULT_COLORS.Cylinder :: Color3,
+		Debug.Config.Transparency,
+		true,
+		1,
+		DEFAULT_SHAPE_THICKNESS
+	)
+	RegisterAdornee(Wireframe.Adornee :: Instance, Lifetime)
+	return Wireframe
 end
 
-function Debug.DrawSphere(Center : Vector3, Radius : number, Color : Color3?, Lifetime : number?) : SphereHandleAdornment?
+function Debug.DrawSphere(Center : Vector3, Radius : number, Color : Color3?, Lifetime : number?) : HandleAdornment?
 	if not Debug.Config.Enabled then
 		return nil
 	end
 
-	local Part : Part = CreateAdornmentPart()
-	Part.Position = Center
+	local Wireframe : WireframeHandleAdornment = DrawWireSphereInParent(
+		GetContainer(),
+		Center,
+		Radius,
+		Color or Debug.Config.Colors.Sphere or DEFAULT_COLORS.Sphere :: Color3,
+		Debug.Config.Transparency,
+		true,
+		1,
+		DEFAULT_SHAPE_THICKNESS
+	)
+	RegisterAdornee(Wireframe.Adornee :: Instance, Lifetime)
+	return Wireframe
+end
+
+function Debug.DrawPoint(Position : Vector3, Color : Color3?, Lifetime : number?) : HandleAdornment?
+	if not Debug.Config.Enabled then
+		return nil
+	end
+
+	local Part : Part = CreateAdornmentPart(nil)
+	Part.Position = Position
 
 	local Adornment : SphereHandleAdornment = Instance.new("SphereHandleAdornment")
-	Adornment.Radius = Radius
-	Adornment.Color3 = Color or Debug.Config.Colors.Sphere or DEFAULT_COLORS.Sphere :: Color3
-	Adornment.Transparency = Debug.Config.Transparency
+	Adornment.Radius = DEFAULT_POINT_RADIUS
+	Adornment.Color3 = Color or Debug.Config.Colors.Point or DEFAULT_COLORS.Point :: Color3
+	Adornment.Transparency = 0
 	Adornment.AlwaysOnTop = true
-	Adornment.ZIndex = 1
+	Adornment.ZIndex = 3
 	Adornment.Adornee = Part
 	Adornment.Parent = Part
 
-	table_insert(Debug.Adornees, Part)
-
-	local Life : number = Lifetime or Debug.Config.DefaultLifetime
-	if Life > 0 then
-		ScheduleDestroy(Part, Life)
-	end
-
+	RegisterAdornee(Part, Lifetime)
 	return Adornment
 end
 
-function Debug.DrawPoint(Position : Vector3, Color : Color3?, Lifetime : number?) : SphereHandleAdornment?
+function Debug.DrawLine(Start : Vector3, End : Vector3, Color : Color3?, Lifetime : number?) : HandleAdornment?
 	if not Debug.Config.Enabled then
 		return nil
 	end
 
-	return Debug.DrawSphere(Position, 0.15, Color or Debug.Config.Colors.Point or DEFAULT_COLORS.Point :: Color3, Lifetime)
-end
+	local Adornment : LineHandleAdornment? = CreateLineAdornment(
+		GetContainer(),
+		Start,
+		End,
+		Color or Debug.Config.Colors.Line or DEFAULT_COLORS.Line :: Color3,
+		DEFAULT_OVERLAY_THICKNESS,
+		0,
+		true,
+		2
+	)
 
-function Debug.DrawLine(Start : Vector3, End : Vector3, Color : Color3?, Lifetime : number?) : LineHandleAdornment?
-	if not Debug.Config.Enabled then
+	if Adornment == nil then
 		return nil
 	end
 
-	local Part : Part = CreateAdornmentPart()
-	Part.Position = Start
-
-	local Direction : Vector3 = End - Start
-	local Length : number = Direction.Magnitude
-
-	local Adornment : LineHandleAdornment = Instance.new("LineHandleAdornment")
-	Adornment.Length = Length
-	Adornment.Thickness = 3
-	Adornment.Color3 = Color or Debug.Config.Colors.Line or DEFAULT_COLORS.Line :: Color3
-	Adornment.AlwaysOnTop = true
-	Adornment.ZIndex = 1
-	Adornment.Adornee = Part
-
-	if Length > 1e-6 then
-		Part.CFrame = CFrame.lookAt(Start, End)
-		Adornment.CFrame = CFrame.new(0, 0, -Length * 0.5)
-	end
-
-	Adornment.Parent = Part
-
-	table_insert(Debug.Adornees, Part)
-
-	local Life : number = Lifetime or Debug.Config.DefaultLifetime
-	if Life > 0 then
-		ScheduleDestroy(Part, Life)
-	end
-
+	RegisterAdornee(Adornment.Adornee :: Instance, Lifetime)
 	return Adornment
 end
 
-function Debug.DrawRay(Origin : Vector3, Direction : Vector3, Length : number?, Color : Color3?, Lifetime : number?) : LineHandleAdornment?
+function Debug.DrawRay(Origin : Vector3, Direction : Vector3, Length : number?, Color : Color3?, Lifetime : number?) : HandleAdornment?
 	if not Debug.Config.Enabled then
 		return nil
 	end
 
-	if Direction.Magnitude <= 1e-6 then
+	if Direction.Magnitude <= EPSILON then
 		return nil
 	end
 
 	local RayLength : number = Length or 100
-	local End : Vector3 = Origin + Direction.Unit * RayLength
+	local Finish : Vector3 = Origin + Direction.Unit * RayLength
 
-	return Debug.DrawLine(Origin, End, Color, Lifetime)
+	return Debug.DrawLine(Origin, Finish, Color, Lifetime)
 end
 
-function Debug.DrawAABB(Min : Vector3, Max : Vector3, Color : Color3?, Lifetime : number?) : BoxHandleAdornment?
+function Debug.DrawAABB(Min : Vector3, Max : Vector3, Color : Color3?, Lifetime : number?) : HandleAdornment?
 	if not Debug.Config.Enabled then
 		return nil
 	end
@@ -433,203 +694,30 @@ function Debug.DrawCollisionResult(PointA : Vector3, PointB : Vector3, Normal : 
 		return nil
 	end
 
+	local Container : Folder = CreateAdornmentFolder("CollisionResultDebug")
 	local CollisionColor : Color3 = Color or Debug.Config.Colors.CollisionPoint or DEFAULT_COLORS.CollisionPoint :: Color3
 	local NormalColor : Color3 = Debug.Config.Colors.Normal or DEFAULT_COLORS.Normal :: Color3
-	local Life : number = Lifetime or Debug.Config.DefaultLifetime
 
-	local Container : Folder = Instance.new("Folder")
-	Container.Name = "CollisionResultDebug"
-	Container.Parent = GetContainer()
+	CreateSphereAdornment(Container, PointA, DEFAULT_CONTACT_RADIUS, CollisionColor, 0, true, 3)
+	CreateSphereAdornment(Container, PointB, DEFAULT_CONTACT_RADIUS, CollisionColor, 0, true, 3)
+	CreateLineAdornment(Container, PointA, PointB, CollisionColor, DEFAULT_OVERLAY_THICKNESS, 0, true, 2)
 
-	local PartA : Part = Instance.new("Part")
-	PartA.Anchored = true
-	PartA.CanCollide = false
-	PartA.CanQuery = false
-	PartA.CanTouch = false
-	PartA.Transparency = 1
-	PartA.Size = Vector3_new(1, 1, 1)
-	PartA.Position = PointA
-	PartA.Parent = Container
-
-	local SphereA : SphereHandleAdornment = Instance.new("SphereHandleAdornment")
-	SphereA.Radius = 0.2
-	SphereA.Color3 = CollisionColor
-	SphereA.Transparency = 0
-	SphereA.AlwaysOnTop = true
-	SphereA.ZIndex = 2
-	SphereA.Adornee = PartA
-	SphereA.Parent = PartA
-
-	local PartB : Part = Instance.new("Part")
-	PartB.Anchored = true
-	PartB.CanCollide = false
-	PartB.CanQuery = false
-	PartB.CanTouch = false
-	PartB.Transparency = 1
-	PartB.Size = Vector3_new(1, 1, 1)
-	PartB.Position = PointB
-	PartB.Parent = Container
-
-	local SphereB : SphereHandleAdornment = Instance.new("SphereHandleAdornment")
-	SphereB.Radius = 0.2
-	SphereB.Color3 = CollisionColor
-	SphereB.Transparency = 0
-	SphereB.AlwaysOnTop = true
-	SphereB.ZIndex = 2
-	SphereB.Adornee = PartB
-	SphereB.Parent = PartB
-
-	local LinePart : Part = Instance.new("Part")
-	LinePart.Anchored = true
-	LinePart.CanCollide = false
-	LinePart.CanQuery = false
-	LinePart.CanTouch = false
-	LinePart.Transparency = 1
-	LinePart.Size = Vector3_new(1, 1, 1)
-	LinePart.Position = PointA
-	LinePart.Parent = Container
-
-	local Direction : Vector3 = PointB - PointA
-	local Length : number = Direction.Magnitude
-
-	local LineAdornment : LineHandleAdornment = Instance.new("LineHandleAdornment")
-	LineAdornment.Length = Length
-	LineAdornment.Thickness = 2
-	LineAdornment.Color3 = CollisionColor
-	LineAdornment.AlwaysOnTop = true
-	LineAdornment.ZIndex = 2
-	LineAdornment.Adornee = LinePart
-
-	if Length > 1e-6 then
-		LinePart.CFrame = CFrame.lookAt(PointA, PointB)
-		LineAdornment.CFrame = CFrame.new(0, 0, -Length * 0.5)
-	end
-
-	LineAdornment.Parent = LinePart
-
-	if Normal and Normal.Magnitude > 1e-6 then
+	if Normal and Normal.Magnitude > EPSILON then
 		local MidPoint : Vector3 = (PointA + PointB) * 0.5
-
-		local NormalPart : Part = Instance.new("Part")
-		NormalPart.Anchored = true
-		NormalPart.CanCollide = false
-		NormalPart.CanQuery = false
-		NormalPart.CanTouch = false
-		NormalPart.Transparency = 1
-		NormalPart.Size = Vector3_new(1, 1, 1)
-		NormalPart.Position = MidPoint
-		NormalPart.Parent = Container
-
-		local NormalEnd : Vector3 = MidPoint + Normal.Unit * 2
-
-		local NormalLine : LineHandleAdornment = Instance.new("LineHandleAdornment")
-		NormalLine.Length = 2
-		NormalLine.Thickness = 4
-		NormalLine.Color3 = NormalColor
-		NormalLine.AlwaysOnTop = true
-		NormalLine.ZIndex = 3
-		NormalLine.Adornee = NormalPart
-		NormalPart.CFrame = CFrame.lookAt(MidPoint, NormalEnd)
-		NormalLine.CFrame = CFrame.new(0, 0, -1)
-		NormalLine.Parent = NormalPart
+		CreateArrowAdornment(Container, MidPoint, MidPoint + Normal.Unit * DEFAULT_NORMAL_LENGTH, NormalColor, DEFAULT_OVERLAY_THICKNESS, 4)
 	end
 
-	table_insert(Debug.Adornees, Container)
-
-	if Life > 0 then
-		ScheduleDestroy(Container, Life)
-	end
-
+	RegisterAdornee(Container, Lifetime)
 	return Container
 end
 
-function Debug.DrawWireframeBox(CF : CFrame, Size : Vector3, Color : Color3?, Lifetime : number?) : Folder?
+function Debug.DrawWireframeBox(CF : CFrame, Size : Vector3, Color : Color3?, Lifetime : number?) : HandleAdornment?
 	if not Debug.Config.Enabled then
 		return nil
 	end
 
-	local WireColor : Color3 = Color or Debug.Config.Colors.Box or DEFAULT_COLORS.Box :: Color3
-	local Life : number = Lifetime or Debug.Config.DefaultLifetime
-
-	local Container : Folder = Instance.new("Folder")
-	Container.Name = "WireframeBoxDebug"
-	Container.Parent = GetContainer()
-
-	local HalfSize : Vector3 = Size * 0.5
-
-	local Corners : { Vector3 } = {
-		CF:PointToWorldSpace(Vector3_new(HalfSize.X, HalfSize.Y, HalfSize.Z)),
-		CF:PointToWorldSpace(Vector3_new(HalfSize.X, HalfSize.Y, -HalfSize.Z)),
-		CF:PointToWorldSpace(Vector3_new(HalfSize.X, -HalfSize.Y, HalfSize.Z)),
-		CF:PointToWorldSpace(Vector3_new(HalfSize.X, -HalfSize.Y, -HalfSize.Z)),
-		CF:PointToWorldSpace(Vector3_new(-HalfSize.X, HalfSize.Y, HalfSize.Z)),
-		CF:PointToWorldSpace(Vector3_new(-HalfSize.X, HalfSize.Y, -HalfSize.Z)),
-		CF:PointToWorldSpace(Vector3_new(-HalfSize.X, -HalfSize.Y, HalfSize.Z)),
-		CF:PointToWorldSpace(Vector3_new(-HalfSize.X, -HalfSize.Y, -HalfSize.Z)),
-	}
-
-	local Edges : { { number } } = {
-		{1, 2}, {1, 3}, {1, 5},
-		{2, 4}, {2, 6},
-		{3, 4}, {3, 7},
-		{4, 8},
-		{5, 6}, {5, 7},
-		{6, 8},
-		{7, 8},
-	}
-
-	for _, Edge in Edges do
-		local Start : Vector3 = Corners[Edge[1]]
-		local End : Vector3 = Corners[Edge[2]]
-
-		local Part : Part = Instance.new("Part")
-		Part.Anchored = true
-		Part.CanCollide = false
-		Part.CanQuery = false
-		Part.CanTouch = false
-		Part.Transparency = 1
-		Part.Size = Vector3_new(1, 1, 1)
-		Part.Position = Start
-		Part.Parent = Container
-
-		local Direction : Vector3 = End - Start
-		local Length : number = Direction.Magnitude
-
-		local LineAdornment : LineHandleAdornment = Instance.new("LineHandleAdornment")
-		LineAdornment.Length = Length
-		LineAdornment.Thickness = 2
-		LineAdornment.Color3 = WireColor
-		LineAdornment.AlwaysOnTop = true
-		LineAdornment.ZIndex = 1
-		LineAdornment.Adornee = Part
-
-		if Length > 1e-6 then
-			Part.CFrame = CFrame.lookAt(Start, End)
-			LineAdornment.CFrame = CFrame.new(0, 0, -Length * 0.5)
-		end
-
-		LineAdornment.Parent = Part
-	end
-
-	table_insert(Debug.Adornees, Container)
-
-	if Life > 0 then
-		ScheduleDestroy(Container, Life)
-	end
-
-	return Container
+	return Debug.DrawBoxFromCFrame(CF, Size, Color, Lifetime)
 end
-
-local DEPTH_COLORS : { Color3 } = {
-	Color3.fromRGB(255, 0, 0),
-	Color3.fromRGB(255, 127, 0),
-	Color3.fromRGB(255, 255, 0),
-	Color3.fromRGB(0, 255, 0),
-	Color3.fromRGB(0, 255, 255),
-	Color3.fromRGB(0, 127, 255),
-	Color3.fromRGB(127, 0, 255),
-	Color3.fromRGB(255, 0, 255),
-}
 
 function Debug.DrawBVH<DataType>(
 	Hierarchy : BoundingVolumeHierarchy.BoundingVolumeHierarchy<DataType>,
@@ -646,84 +734,62 @@ function Debug.DrawBVH<DataType>(
 		return nil
 	end
 
-	local Life : number = Lifetime or Debug.Config.DefaultLifetime
+	local Container : Folder = CreateAdornmentFolder("BVHDebug")
 	local DepthLimit : number = MaxDepth or 999
 	local LeafsOnly : boolean = ShowLeafsOnly or false
-
-	local Container : Folder = Instance.new("Folder")
-	Container.Name = "BVHDebug"
-	Container.Parent = GetContainer()
-
 	local Stack : { { Index : number, Depth : number } } = { { Index = 1, Depth = 0 } }
 
 	while #Stack > 0 do
-		local Entry = table.remove(Stack)
-		if not Entry then break end
-
+		local Entry = table_remove(Stack) :: { Index : number, Depth : number }
 		local NodeIndex : number = Entry.Index
 		local Depth : number = Entry.Depth
 
-		if NodeIndex > #Nodes then continue end
+		if NodeIndex > #Nodes then
+			continue
+		end
 
 		local Node = Nodes[NodeIndex]
 		local IsLeaf : boolean = Node.PrimitiveCount > 0
+		if Depth > DepthLimit then
+			continue
+		end
 
-		if Depth <= DepthLimit then
-			local ShouldDraw : boolean = not LeafsOnly or IsLeaf
+		if not LeafsOnly or IsLeaf then
+			local Min : vector = Node.BoundingBoxMinimum
+			local Max : vector = Node.BoundingBoxMaximum
+			local Center : Vector3 = Vector3_new(
+				(Min.x + Max.x) * 0.5,
+				(Min.y + Max.y) * 0.5,
+				(Min.z + Max.z) * 0.5
+			)
+			local Size : Vector3 = Vector3_new(
+				Max.x - Min.x,
+				Max.y - Min.y,
+				Max.z - Min.z
+			)
 
-			if ShouldDraw then
-				local Min : vector = Node.BoundingBoxMinimum
-				local Max : vector = Node.BoundingBoxMaximum
-				local Center : Vector3 = Vector3_new(
-					(Min.x + Max.x) * 0.5,
-					(Min.y + Max.y) * 0.5,
-					(Min.z + Max.z) * 0.5
-				)
-				local Size : Vector3 = Vector3_new(
-					Max.x - Min.x,
-					Max.y - Min.y,
-					Max.z - Min.z
-				)
+			local NodeColor : Color3 = DEPTH_COLORS[(Depth % #DEPTH_COLORS) + 1]
+			local Transparency : number = if IsLeaf then 0.4 else 0.7
 
-				local ColorIndex : number = (Depth % #DEPTH_COLORS) + 1
-				local NodeColor : Color3 = DEPTH_COLORS[ColorIndex]
+			DrawWireBoxInParent(
+				Container,
+				CFrame.new(Center),
+				Size,
+				NodeColor,
+				Transparency,
+				false,
+				Depth + 1,
+				DEFAULT_STRUCTURE_THICKNESS
+			)
+		end
 
-				local Part : Part = Instance.new("Part")
-				Part.Anchored = true
-				Part.CanCollide = false
-				Part.CanQuery = false
-				Part.CanTouch = false
-				Part.Transparency = 1
-				Part.Size = Vector3_new(1, 1, 1)
-				Part.Position = Center
-				Part.Parent = Container
-
-				local Adornment : BoxHandleAdornment = Instance.new("BoxHandleAdornment")
-				Adornment.Size = Size
-				Adornment.Color3 = NodeColor
-				Adornment.Transparency = if IsLeaf then 0.7 else 0.9
-				Adornment.AlwaysOnTop = false
-				Adornment.ZIndex = Depth
-				Adornment.Adornee = Part
-				Adornment.Parent = Part
-			end
-
-			if not IsLeaf then
-				local LeftChildIndex : number = NodeIndex + 1
-				local RightChildIndex : number = NodeIndex + Node.RightChildOffset
-
-				table.insert(Stack, { Index = RightChildIndex, Depth = Depth + 1 })
-				table.insert(Stack, { Index = LeftChildIndex, Depth = Depth + 1 })
-			end
+		if not IsLeaf then
+			table_insert(Stack, { Index = NodeIndex + Node.RightChildOffset, Depth = Depth + 1 })
+			table_insert(Stack, { Index = NodeIndex + 1, Depth = Depth + 1 })
 		end
 	end
 
-	table_insert(Debug.Adornees, Container)
-
-	if Life > 0 then
-		ScheduleDestroy(Container, Life)
-	end
-
+	RegisterAdornee(Container, Lifetime)
 	return Container
 end
 
@@ -735,75 +801,50 @@ function Debug.DrawSpatialHashGrid<DataType>(
 		return nil
 	end
 
-	local Life : number = Lifetime or Debug.Config.DefaultLifetime
+	local Container : Folder = CreateAdornmentFolder("SpatialHashGridDebug")
 	local CellSize : number = Grid.CellSize
-	local Cells = Grid.Cells
 
-	local Container : Folder = Instance.new("Folder")
-	Container.Name = "SpatialHashGridDebug"
-	Container.Parent = GetContainer()
-
-	local CellCount : number = 0
-	for CellX, Column in Cells do
+	for CellX, Column in Grid.Cells do
 		for CellY, Layer in Column do
 			for CellZ, CellEntries in Layer do
-				local MinX : number = CellX * CellSize
-				local MinY : number = CellY * CellSize
-				local MinZ : number = CellZ * CellSize
-
 				local Center : Vector3 = Vector3_new(
-					MinX + CellSize * 0.5,
-					MinY + CellSize * 0.5,
-					MinZ + CellSize * 0.5
+					CellX * CellSize + CellSize * 0.5,
+					CellY * CellSize + CellSize * 0.5,
+					CellZ * CellSize + CellSize * 0.5
 				)
 
-				local EntryCount : number = #CellEntries
-				local Intensity : number = math.min(EntryCount / 10, 1)
+				local Intensity : number = math_min(#CellEntries / 10, 1)
 				local CellColor : Color3 = Color3.fromRGB(
-					math.floor(50 + 205 * Intensity),
-					math.floor(255 * (1 - Intensity)),
+					math_floor(50 + 205 * Intensity),
+					math_floor(255 * (1 - Intensity)),
 					50
 				)
 
-				local Part : Part = Instance.new("Part")
-				Part.Anchored = true
-				Part.CanCollide = false
-				Part.CanQuery = false
-				Part.CanTouch = false
-				Part.Transparency = 1
-				Part.Size = Vector3_new(1, 1, 1)
-				Part.Position = Center
-				Part.Parent = Container
-
-				local Adornment : BoxHandleAdornment = Instance.new("BoxHandleAdornment")
-				Adornment.Size = Vector3_new(CellSize, CellSize, CellSize)
-				Adornment.Color3 = CellColor
-				Adornment.Transparency = 0.85
-				Adornment.AlwaysOnTop = false
-				Adornment.ZIndex = 1
-				Adornment.Adornee = Part
-				Adornment.Parent = Part
-
-				CellCount += 1
+				DrawWireBoxInParent(
+					Container,
+					CFrame.new(Center),
+					Vector3_new(CellSize, CellSize, CellSize),
+					CellColor,
+					0.75,
+					false,
+					1,
+					DEFAULT_STRUCTURE_THICKNESS
+				)
 			end
 		end
 	end
 
-	table_insert(Debug.Adornees, Container)
-
-	if Life > 0 then
-		ScheduleDestroy(Container, Life)
-	end
-
+	RegisterAdornee(Container, Lifetime)
 	return Container
 end
 
 function Debug.Clear()
 	for _, Adornee in Debug.Adornees do
-		if Adornee and Adornee.Parent then
+		if Adornee.Parent then
 			Adornee:Destroy()
 		end
 	end
+
 	table_clear(Debug.Adornees)
 
 	if Debug.Container and Debug.Container.Parent then

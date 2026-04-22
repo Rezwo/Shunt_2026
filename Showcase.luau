@@ -102,7 +102,7 @@ local function DescribePairs(Pairs : { { any } }) : string
 	local Parts : { string } = table.create(#Pairs) :: { string }
 	for Index : number = 1, #Pairs do
 		local Pair : { any } = Pairs[Index]
-		Parts[Index] = `${DescribeData(Pair[1])} x ${DescribeData(Pair[2])}`
+		Parts[Index] = `{DescribeData(Pair[1])} x {DescribeData(Pair[2])}`
 	end
 
 	return table_concat(Parts, ", ")
@@ -116,7 +116,7 @@ local function DescribeHitList(Hits : { any }) : string
 	local Parts : { string } = table.create(#Hits) :: { string }
 	for Index : number = 1, #Hits do
 		local Hit : any = Hits[Index]
-		Parts[Index] = `${DescribeData(Hit.Data)}:{FormatNumber(Hit.Distance)}`
+		Parts[Index] = `{DescribeData(Hit.Data)}:{FormatNumber(Hit.Distance)}`
 	end
 
 	return table_concat(Parts, ", ")
@@ -392,7 +392,7 @@ local function ShowPriorityQueueAndResults(_Context : ShowcaseContext)
 	local PopOrder : { string } = {}
 	while not Queue:IsEmpty() do
 		local Popped : any = Queue:Pop()
-		table_insert(PopOrder, `${Popped.Name}:{tostring(Popped.Priority)}`)
+		table_insert(PopOrder, `{Popped.Name}:{tostring(Popped.Priority)}`)
 	end
 
 	print(`PriorityQueue.Peek={DescribeData(Peeked.Name)} order={table_concat(PopOrder, ", ")}`)
@@ -460,7 +460,7 @@ local function ShowCollisionAndSAT(Context : ShowcaseContext)
 
 	for Index : number = 1, #BooleanCases do
 		local Entry = BooleanCases[Index]
-		print(`${Entry.Name}={tostring(Entry.Value)}`)
+		print(`{Entry.Name}={tostring(Entry.Value)}`)
 	end
 
 	local CapsulePenetrating : boolean, CapsuleDepth : number, CapsuleAxis : Vector3?, CapsulePointA : Vector3, CapsulePointB : Vector3 =
@@ -752,7 +752,7 @@ local function ShowShapeCasting(Context : ShowcaseContext)
 		"ShapeCastAgainstBoundingVolumeHierarchy",
 		Collision.ShapeCastAgainstBoundingVolumeHierarchy(
 			GenericHierarchy,
-			Collision.Shape.Capsule(CFrame.new(-12, BaseY, 8), 5, 1),
+			Collision.Shape.Capsule(CFrame.new(-12, BaseY, 2), 5, 1),
 			Vector3_new(30, 0, 0),
 			function(Record : any)
 				return Record.Shape
