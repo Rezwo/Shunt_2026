@@ -7,6 +7,12 @@
 
 		local Run = require(game.ReplicatedStorage.Shunt.RobloxBenchmark)
 		Run.RunAndPrint()
+
+	Compares equivalent Roblox and Shunt query paths where they exist:
+	- Raycast / spherecast first-hit
+	- Box overlap broad-phase
+	- Sphere overlap broad-phase
+	- Exact OBB overlap (Shunt exact vs Roblox bounds baseline)
 ]]
 
 local Collision = require(script.Parent)
@@ -33,6 +39,7 @@ export type BenchmarkConfig = {
 	WorldHalf : number?,
 	QueryHalfSize : number?,
 	SphereRadius : number?,
+	CastRadius : number?,
 	RayLength : number?,
 	NumQueries : number?,
 	ComparisonIterations : number?,
@@ -48,6 +55,7 @@ type ResolvedBenchmarkConfig = {
 	WorldHalf : number,
 	QueryHalfSize : number,
 	SphereRadius : number,
+	CastRadius : number,
 	RayLength : number,
 	NumQueries : number,
 	ComparisonIterations : number,
@@ -73,6 +81,7 @@ type SceneData = {
 	Parts : { BasePart },
 	Boxes : { Collision.Box },
 	PartToBox : { [BasePart] : Collision.Box },
+	BoxToPart : { [Collision.Box] : BasePart },
 	Grid : Collision.SpatialHashGrid<BasePart>,
 	PartHierarchy : Collision.BoundingVolumeHierarchy<BasePart>,
 	BoxHierarchy : Collision.BoundingVolumeHierarchy<Collision.Box>,
@@ -93,6 +102,13 @@ type BoxQuery = {
 type SphereQuery = {
 	Center : Vector3,
 	Radius : number,
+}
+
+type SphereCastQuery = {
+	Origin : Vector3,
+	Radius : number,
+	Displacement : Vector3,
+	Shape : Collision.Sphere,
 }
 
 type TimingStats = {
@@ -141,6 +157,7 @@ local DEFAULT_CONFIG : ResolvedBenchmarkConfig = {
 	WorldHalf = 40,
 	QueryHalfSize = 15,
 	SphereRadius = 14,
+	CastRadius = 1.25,
 	RayLength = 80,
 	NumQueries = 200,
 	ComparisonIterations = 10,
@@ -160,6 +177,7 @@ local function ResolveConfig(Override : BenchmarkConfig?) : ResolvedBenchmarkCon
 		WorldHalf = Source.WorldHalf or DEFAULT_CONFIG.WorldHalf,
 		QueryHalfSize = Source.QueryHalfSize or DEFAULT_CONFIG.QueryHalfSize,
 		SphereRadius = Source.SphereRadius or DEFAULT_CONFIG.SphereRadius,
+		CastRadius = Source.CastRadius or DEFAULT_CONFIG.CastRadius,
 		RayLength = Source.RayLength or DEFAULT_CONFIG.RayLength,
 		NumQueries = Source.NumQueries or DEFAULT_CONFIG.NumQueries,
 		ComparisonIterations = Source.ComparisonIterations or DEFAULT_CONFIG.ComparisonIterations,
@@ -259,6 +277,7 @@ local function BuildSceneStructures(
 ) : (SceneData, SceneBuildStats)
 	local Boxes : { Collision.Box } = table_create(#Parts) :: { Collision.Box }
 	local PartToBox : { [BasePart] : Collision.Box } = {}
+	local BoxToPart : { [Collision.Box] : BasePart } = {}
 	local Items : { { Box : Collision.Box, Data : BasePart } } =
 		table_create(#Parts) :: { { Box : Collision.Box, Data : BasePart } }
 
@@ -267,6 +286,7 @@ local function BuildSceneStructures(
 		local Box : Collision.Box = Collision.Box.FromPart(Part)
 		Boxes[Index] = Box
 		PartToBox[Part] = Box
+		BoxToPart[Box] = Part
 		Items[Index] = {
 			Box = Box,
 			Data = Part,
@@ -295,6 +315,7 @@ local function BuildSceneStructures(
 		Parts = Parts,
 		Boxes = Boxes,
 		PartToBox = PartToBox,
+		BoxToPart = BoxToPart,
 		Grid = Grid,
 		PartHierarchy = PartHierarchy,
 		BoxHierarchy = BoxHierarchy,
@@ -410,6 +431,55 @@ local function GenerateSphereQueries(Config : ResolvedBenchmarkConfig, Rng : Ran
 		Queries[Index] = {
 			Center = RandomPosition(Rng, Config.WorldHalf),
 			Radius = Config.SphereRadius,
+		}
+	end
+
+	return Queries
+end
+
+local function IsSphereOverlappingScene(Scene : SceneData, Center : Vector3, Radius : number) : boolean
+	for Index : number = 1, #Scene.Parts do
+		if Collision.TestSphereAgainstBox(Center, Radius, Scene.PartToBox[Scene.Parts[Index]]) then
+			return true
+		end
+	end
+
+	return false
+end
+
+local function GenerateSphereCastQueries(
+	Config : ResolvedBenchmarkConfig,
+	Rng : Random,
+	Scene : SceneData
+) : { SphereCastQuery }
+	local Queries : { SphereCastQuery } = table_create(Config.NumQueries) :: { SphereCastQuery }
+
+	for Index : number = 1, Config.NumQueries do
+		local Origin : Vector3 = RandomPosition(Rng, Config.WorldHalf)
+		local Attempts : number = 0
+		while IsSphereOverlappingScene(Scene, Origin, Config.CastRadius) and Attempts < 32 do
+			Origin = RandomPosition(Rng, Config.WorldHalf)
+			Attempts += 1
+		end
+
+		if IsSphereOverlappingScene(Scene, Origin, Config.CastRadius) then
+			Origin = Vector3_new(0, Config.WorldHalf * 2 + Config.CastRadius * 4, 0)
+		end
+
+		local Displacement : Vector3 = NormalizeDirectionOrFallback(
+			Vector3_new(
+				Rng:NextNumber(-0.5, 0.5),
+				Rng:NextNumber(-0.5, 0.5),
+				Rng:NextNumber(-0.5, 0.5)
+			),
+			Vector3_xAxis
+		) * Config.RayLength
+
+		Queries[Index] = {
+			Origin = Origin,
+			Radius = Config.CastRadius,
+			Displacement = Displacement,
+			Shape = Collision.Shape.Sphere(CFrame.new(Origin), Config.CastRadius),
 		}
 	end
 
@@ -794,6 +864,58 @@ local function BenchmarkSphereBroadBvh(
 	)
 end
 
+local function BenchmarkSphereCastBvh(
+	Config : ResolvedBenchmarkConfig,
+	Scene : SceneData,
+	Queries : { SphereCastQuery }
+) : ComparisonRound
+	local RobloxParams : RaycastParams = RaycastParams.new()
+	RobloxParams.FilterType = Enum.RaycastFilterType.Include
+	RobloxParams.FilterDescendantsInstances = { Scene.Folder }
+
+	local RobloxTiming : TimingStats = MeasureAverage(
+		Config.ComparisonIterations,
+		Config.WarmupIterations,
+		function() : number
+			local Hits : number = 0
+			for Index : number = 1, #Queries do
+				local Query : SphereCastQuery = Queries[Index]
+				if Workspace:Spherecast(Query.Origin, Query.Radius, Query.Displacement, RobloxParams) ~= nil then
+					Hits += 1
+				end
+			end
+			return Hits
+		end
+	)
+
+	local ShuntTiming : TimingStats = MeasureAverage(
+		Config.ComparisonIterations,
+		Config.WarmupIterations,
+		function() : number
+			local Hits : number = 0
+			for Index : number = 1, #Queries do
+				local Query : SphereCastQuery = Queries[Index]
+				if Collision.ShapeCastAgainstBoundingVolumeHierarchyBoxes(
+					Scene.BoxHierarchy,
+					Query.Shape,
+					Query.Displacement
+				) ~= nil then
+					Hits += 1
+				end
+			end
+			return Hits
+		end
+	)
+
+	return BuildComparisonRound(
+		"Sphere cast first-hit via BVH (axis scene)",
+		true,
+		"Both paths sweep the same sphere against axis-aligned box geometry and return the first hit.",
+		RobloxTiming,
+		ShuntTiming
+	)
+end
+
 local function BenchmarkExactGrid(
 	Config : ResolvedBenchmarkConfig,
 	Scene : SceneData,
@@ -983,6 +1105,109 @@ local function BenchmarkCylinderCylinderResult(Config : ResolvedBenchmarkConfig)
 	return Round
 end
 
+local function BenchmarkCapsuleCast(Config : ResolvedBenchmarkConfig, Scene : SceneData) : SupplementalRound
+	local QueryCount : number = math.min(64, #Scene.Boxes)
+	local Queries : { { Shape : Collision.Capsule, Delta : Vector3 } } =
+		table_create(QueryCount) :: { { Shape : Collision.Capsule, Delta : Vector3 } }
+
+	for Index : number = 1, QueryCount do
+		local Box : Collision.Box = Scene.Boxes[Index]
+		local Origin : Vector3 = Box.Position + Vector3_new(-Config.RayLength * 0.5, 0, 0)
+		Queries[Index] = {
+			Shape = Collision.Shape.Capsule(CFrame.new(Origin), 4, 1),
+			Delta = Vector3_new(Config.RayLength, 0, 0),
+		}
+	end
+
+	local NextQuery : number = 0
+	local Round : SupplementalRound = MeasureLoop(
+		Config.ConvexIterations,
+		Config.WarmupIterations,
+		function() : number
+			NextQuery = (NextQuery % QueryCount) + 1
+			local Query = Queries[NextQuery]
+			local Hit = Collision.CapsuleCastAgainstBoundingVolumeHierarchyBoxes(
+				Scene.BoxHierarchy,
+				Query.Shape,
+				Query.Delta
+			)
+			return if Hit == nil then 0 else 1
+		end
+	)
+
+	Round.Name = "Capsule cast via BVH"
+	Round.Note = "No direct Roblox equivalent."
+	return Round
+end
+
+local function CompareShapeCastScalar(A : number, B : number, Epsilon : number) : number
+	if A < B - Epsilon then
+		return -1
+	end
+	if A > B + Epsilon then
+		return 1
+	end
+	return 0
+end
+
+local function CompareShapeCastVector(A : Vector3?, B : Vector3?, Epsilon : number) : number
+	if A == nil or B == nil then
+		if A == B then
+			return 0
+		end
+		return if A ~= nil then -1 else 1
+	end
+
+	local XOrder : number = CompareShapeCastScalar(A.X, B.X, Epsilon)
+	if XOrder ~= 0 then
+		return XOrder
+	end
+
+	local YOrder : number = CompareShapeCastScalar(A.Y, B.Y, Epsilon)
+	if YOrder ~= 0 then
+		return YOrder
+	end
+
+	return CompareShapeCastScalar(A.Z, B.Z, Epsilon)
+end
+
+local function IsBetterShapeCastHit(Candidate : any, Best : any?) : boolean
+	if Best == nil then
+		return true
+	end
+
+	local TimeOrder : number = CompareShapeCastScalar(Candidate.Time, Best.Time, 1e-6)
+	if TimeOrder ~= 0 then
+		return TimeOrder < 0
+	end
+
+	if Candidate.StartedOverlapping ~= Best.StartedOverlapping then
+		return Candidate.StartedOverlapping
+	end
+
+	local DistanceOrder : number = CompareShapeCastScalar(Candidate.Distance, Best.Distance, 1e-4)
+	if DistanceOrder ~= 0 then
+		return DistanceOrder < 0
+	end
+
+	local ContactBOrder : number = CompareShapeCastVector(Candidate.ContactB, Best.ContactB, 1e-4)
+	if ContactBOrder ~= 0 then
+		return ContactBOrder < 0
+	end
+
+	local ContactAOrder : number = CompareShapeCastVector(Candidate.ContactA, Best.ContactA, 1e-4)
+	if ContactAOrder ~= 0 then
+		return ContactAOrder < 0
+	end
+
+	local NormalOrder : number = CompareShapeCastVector(Candidate.Normal, Best.Normal, 1e-4)
+	if NormalOrder ~= 0 then
+		return NormalOrder < 0
+	end
+
+	return false
+end
+
 local function CheckAxisBroadPhase(
 	Scene : SceneData,
 	Queries : { BoxQuery }
@@ -1068,6 +1293,89 @@ local function CheckSphereBroadPhase(
 
 	return {
 		Name = "Sphere broad-phase query agreement",
+		Passed = Failures == 0,
+		Checked = Checked,
+		Failures = Failures,
+		Samples = Samples,
+	}
+end
+
+local function BruteForceSphereCast(
+	Scene : SceneData,
+	SingleBoxHierarchies : { Collision.BoundingVolumeHierarchy<Collision.Box> },
+	Query : SphereCastQuery
+) : BasePart?
+	local BestHit : any? = nil
+	local BestPart : BasePart? = nil
+
+	for Index : number = 1, #Scene.Boxes do
+		local CandidateHit = Collision.ShapeCastAgainstBoundingVolumeHierarchyBoxes(
+			SingleBoxHierarchies[Index],
+			Query.Shape,
+			Query.Displacement
+		)
+		if CandidateHit ~= nil and IsBetterShapeCastHit(CandidateHit, BestHit) then
+			BestHit = CandidateHit
+			BestPart = Scene.BoxToPart[Scene.Boxes[Index]]
+		end
+	end
+
+	return BestPart
+end
+
+local function CheckSphereCastAgreement(
+	Scene : SceneData,
+	Queries : { SphereCastQuery }
+) : CorrectnessCheck
+	local RobloxParams : RaycastParams = RaycastParams.new()
+	RobloxParams.FilterType = Enum.RaycastFilterType.Include
+	RobloxParams.FilterDescendantsInstances = { Scene.Folder }
+	local SingleBoxHierarchies : { Collision.BoundingVolumeHierarchy<Collision.Box> } =
+		table_create(#Scene.Boxes) :: { Collision.BoundingVolumeHierarchy<Collision.Box> }
+
+	for Index : number = 1, #Scene.Boxes do
+		SingleBoxHierarchies[Index] = Collision.BuildBoundingVolumeHierarchyFromBoxes({ Scene.Boxes[Index] })
+	end
+
+	local Checked : number = math.min(20, #Queries)
+	local Failures : number = 0
+	local Samples : { string } = {}
+
+	for Index : number = 1, Checked do
+		local Query : SphereCastQuery = Queries[Index]
+		local Expected : BasePart? = BruteForceSphereCast(Scene, SingleBoxHierarchies, Query)
+		local RobloxResult : RaycastResult? = Workspace:Spherecast(
+			Query.Origin,
+			Query.Radius,
+			Query.Displacement,
+			RobloxParams
+		)
+		local ShuntResult = Collision.ShapeCastAgainstBoundingVolumeHierarchyBoxes(
+			Scene.BoxHierarchy,
+			Query.Shape,
+			Query.Displacement
+		)
+
+		local RobloxPart : BasePart? = if RobloxResult == nil then nil else RobloxResult.Instance :: BasePart
+		local ShuntPart : BasePart? = if ShuntResult == nil then nil else Scene.BoxToPart[ShuntResult.Data]
+
+		if RobloxPart ~= Expected or ShuntPart ~= Expected then
+			Failures += 1
+			if #Samples < 3 then
+				Samples[#Samples + 1] = string.format(
+					"query %d: expected=%s roblox=%s shunt=%s radius=%.2f",
+					Index,
+					if Expected == nil then "nil" else Expected.Name,
+					if RobloxPart == nil then "nil" else RobloxPart.Name,
+					if ShuntPart == nil then "nil" else ShuntPart.Name,
+					Query.Radius
+				)
+			end
+		end
+	end
+
+	return {
+		Name = "Sphere cast first-hit agreement",
 		Passed = Failures == 0,
 		Checked = Checked,
 		Failures = Failures,
@@ -1264,18 +1572,21 @@ local function RunInternal(ConfigOverride : BenchmarkConfig?) : RobloxBenchmarkR
 	local AxisBoxQueries : { BoxQuery } = GenerateAxisAlignedBoxQueries(Config, Random.new(Config.Seed + 3))
 	local ExactBoxQueries : { BoxQuery } = GenerateRotatedBoxQueries(Config, Random.new(Config.Seed + 4))
 	local SphereQueries : { SphereQuery } = GenerateSphereQueries(Config, Random.new(Config.Seed + 5))
+	local SphereCastQueries : { SphereCastQuery } = GenerateSphereCastQueries(Config, Random.new(Config.Seed + 6), AxisScene)
 
 	local ComparisonRounds : { ComparisonRound } = {
 		BenchmarkRaycast(Config, AxisScene, RayQueries),
 		BenchmarkBoxBroadGrid(Config, AxisScene, AxisBoxQueries),
 		BenchmarkBoxBroadBvh(Config, AxisScene, AxisBoxQueries),
 		BenchmarkSphereBroadBvh(Config, AxisScene, SphereQueries),
+		BenchmarkSphereCastBvh(Config, AxisScene, SphereCastQueries),
 		BenchmarkExactGrid(Config, RotatedScene, ExactBoxQueries),
 		BenchmarkExactBvh(Config, RotatedScene, ExactBoxQueries),
 	}
 
 	local SupplementalRounds : { SupplementalRound } = {
 		BenchmarkSweepAndPrune(Config),
+		BenchmarkCapsuleCast(Config, AxisScene),
 		BenchmarkShapeResultFallback(Config),
 		BenchmarkConvexDistance(Config),
 		BenchmarkCylinderCylinderResult(Config),
@@ -1285,6 +1596,7 @@ local function RunInternal(ConfigOverride : BenchmarkConfig?) : RobloxBenchmarkR
 		CheckRaycastAgreement(AxisScene, RayQueries, Config.RayLength),
 		CheckAxisBroadPhase(AxisScene, AxisBoxQueries),
 		CheckSphereBroadPhase(AxisScene, SphereQueries),
+		CheckSphereCastAgreement(AxisScene, SphereCastQueries),
 		CheckExactObb(RotatedScene, ExactBoxQueries),
 	}
 
