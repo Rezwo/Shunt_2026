@@ -413,6 +413,28 @@ local function BoundingVolumeHierarchyAgreement()
 	Assert(EmptyStats.NodeCount == 0 and EmptyStats.LeafCount == 0, "empty BVH statistics should be valid")
 end
 
+local function BoundingVolumeHierarchyStatisticsSparseNodeRegression()
+	local SparseHierarchy : any = {
+		Nodes = {
+			{
+				BoundingBoxMinimum = vector.create(0, 0, 0),
+				BoundingBoxMaximum = vector.create(1, 1, 1),
+				StartIndex = 1,
+				PrimitiveCount = 0,
+				RightChildOffset = 999,
+			},
+		},
+		Primitives = {},
+		NodeCount = 2,
+		LeafCount = 1,
+		SubtreeCount = {},
+	}
+
+	local Stats = Collision.BoundingVolumeHierarchy.GetStatistics(SparseHierarchy)
+	Assert(Stats.NodeCount == 1, "BVH statistics should count reachable nodes without crashing")
+	Assert(Stats.LeafCount == 0, "BVH statistics should not invent missing leaves")
+end
+
 local function BoundingVolumeHierarchyNoSharedTraversalStateRegression()
 	local Boxes = {
 		Collision.Box.New(CFrame.new(0, 0, 0), Vector3.new(4, 4, 4)),
@@ -1143,6 +1165,7 @@ local TestCases : { { Name : string, Run : () -> () } } = {
 	{ Name = "SweepAndPrunePairKeySafetyRegression", Run = SweepAndPrunePairKeySafetyRegression },
 	{ Name = "SpatialHashGridRegression", Run = SpatialHashGridRegression },
 	{ Name = "BoundingVolumeHierarchyAgreement", Run = BoundingVolumeHierarchyAgreement },
+	{ Name = "BoundingVolumeHierarchyStatisticsSparseNodeRegression", Run = BoundingVolumeHierarchyStatisticsSparseNodeRegression },
 	{ Name = "BoundingVolumeHierarchyNoSharedTraversalStateRegression", Run = BoundingVolumeHierarchyNoSharedTraversalStateRegression },
 	{ Name = "BoundingVolumeHierarchyRaycastAgreement", Run = BoundingVolumeHierarchyRaycastAgreement },
 	{ Name = "BoundingVolumeHierarchyRaycastMaximumDistanceRegression", Run = BoundingVolumeHierarchyRaycastMaximumDistanceRegression },

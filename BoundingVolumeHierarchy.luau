@@ -1385,8 +1385,21 @@ function BoundingVolumeHierarchy.GetStatistics<DataType>(
 	local Nodes : { Node } = Hierarchy.Nodes
 	local MaximumDepth : number = 0
 	local TotalLeafPrimitives : number = 0
+	local VisitedNodeCount : number = 0
+	local VisitedLeafCount : number = 0
+	local NodeLimit : number = min(Hierarchy.NodeCount, #Nodes)
 
-	local DepthStack : { DepthStackEntry } = CreateDepthStack(Hierarchy.NodeCount)
+	if NodeLimit == 0 or Nodes[1] == nil then
+		return {
+			NodeCount = 0,
+			LeafCount = 0,
+			PrimitiveCount = #Hierarchy.Primitives,
+			MaximumDepth = 0,
+			AverageLeafSize = 0,
+		}
+	end
+
+	local DepthStack : { DepthStackEntry } = CreateDepthStack(NodeLimit)
 	local RootEntry : DepthStackEntry = DepthStack[1]
 	RootEntry.Index = 1
 	RootEntry.Depth = 1
@@ -1396,31 +1409,45 @@ function BoundingVolumeHierarchy.GetStatistics<DataType>(
 		local Entry : DepthStackEntry = DepthStack[StackPointer]
 		StackPointer -= 1
 
-		local CurrentNode : Node = Nodes[Entry.Index]
+		local CurrentNode : Node? = Nodes[Entry.Index]
+		if CurrentNode == nil then
+			continue
+		end
+
+		VisitedNodeCount += 1
 		if Entry.Depth > MaximumDepth then
 			MaximumDepth = Entry.Depth
 		end
 
 		if CurrentNode.PrimitiveCount > 0 then
+			VisitedLeafCount += 1
 			TotalLeafPrimitives += CurrentNode.PrimitiveCount
 		else
-			StackPointer += 1
-			local LeftEntry : DepthStackEntry = DepthStack[StackPointer]
-			LeftEntry.Index = Entry.Index + 1
-			LeftEntry.Depth = Entry.Depth + 1
-			StackPointer += 1
-			local RightEntry : DepthStackEntry = DepthStack[StackPointer]
-			RightEntry.Index = Entry.Index + CurrentNode.RightChildOffset
-			RightEntry.Depth = Entry.Depth + 1
+			local LeftChildIndex : number = Entry.Index + 1
+			local RightChildIndex : number = Entry.Index + CurrentNode.RightChildOffset
+
+			if LeftChildIndex <= NodeLimit and Nodes[LeftChildIndex] ~= nil then
+				StackPointer += 1
+				local LeftEntry : DepthStackEntry = DepthStack[StackPointer]
+				LeftEntry.Index = LeftChildIndex
+				LeftEntry.Depth = Entry.Depth + 1
+			end
+
+			if CurrentNode.RightChildOffset > 0 and RightChildIndex <= NodeLimit and Nodes[RightChildIndex] ~= nil then
+				StackPointer += 1
+				local RightEntry : DepthStackEntry = DepthStack[StackPointer]
+				RightEntry.Index = RightChildIndex
+				RightEntry.Depth = Entry.Depth + 1
+			end
 		end
 	end
 
 	return {
-		NodeCount = Hierarchy.NodeCount,
-		LeafCount = Hierarchy.LeafCount,
+		NodeCount = VisitedNodeCount,
+		LeafCount = VisitedLeafCount,
 		PrimitiveCount = #Hierarchy.Primitives,
 		MaximumDepth = MaximumDepth,
-		AverageLeafSize = if Hierarchy.LeafCount > 0 then TotalLeafPrimitives / Hierarchy.LeafCount else 0,
+		AverageLeafSize = if VisitedLeafCount > 0 then TotalLeafPrimitives / VisitedLeafCount else 0,
 	}
 end
 
