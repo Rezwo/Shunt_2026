@@ -36,31 +36,11 @@ These structures are useful in different scene distributions and update patterns
 
 The repository includes debug visualization, examples, a showcase, and benchmark scripts to make geometric behaviour easier to inspect.
 
-## Example
+## Using the library
 
-The module exposes primitive constructors and broadphase utilities through its root module:
+The root module exposes shape modules and collision/query functions. The exact constructors and method signatures are defined in the corresponding modules (`Box`, `Sphere`, `Capsule`, `Cylinder`, `SweepAndPrune`, `SpatialHashGrid`, and `BoundingVolumeHierarchy`). Refer to those source files and the included examples for API-specific usage rather than relying on an outdated copied snippet.
 
-```lua
-local Collision = require(path.to.Shunt)
-
-local boxA = Collision.Box.New(
-    CFrame.new(0, 0, 0),
-    Vector3.new(4, 4, 4)
-)
-
-local boxB = Collision.Box.New(
-    CFrame.new(3, 0, 0),
-    Vector3.new(4, 4, 4)
-)
-
-local broadPhase = Collision.SweepAndPrune.New()
-broadPhase:Insert(boxA, "A")
-broadPhase:Insert(boxB, "B")
-
-local candidatePairs = broadPhase:GetPairs()
-```
-
-The broadphase produces candidate pairs; use the relevant narrowphase test to determine actual geometric contact.
+Broadphase structures produce candidate objects or pairs; narrowphase routines determine whether specific shapes actually intersect.
 
 ## Validation
 
